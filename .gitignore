@@ -1,2 +1,8 @@
-node_modules/
+*.key
+*.pem
 .DS_Store
+.env
+.env.*
+dist/
+node_modules/
+target/
