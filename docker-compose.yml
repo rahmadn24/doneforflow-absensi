@@ -1,0 +1,17 @@
+# Satu instance per klien. Salin folder ini per klien, isi .env (lihat .env.example),
+# volume data = SQLite klien itu saja. Cap memori mengikuti provisioning platform.
+services:
+  absensi:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: "8812"
+      DB_PATH: /data/absensi.db
+    volumes:
+      - absensi-data:/data
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8812}:8812"  # di belakang Caddy/reverse-proxy + HTTPS
+    mem_limit: 192m
+volumes:
+  absensi-data:

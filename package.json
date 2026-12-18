@@ -1,0 +1,13 @@
+{
+  "name": "doneforflow-absensi",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Absensi & Laporan Tim DoneForFlow — backend Node+SQLite per klien (setup Rp499rb + Rp199rb/bln)",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server/index.mjs",
+    "test": "node --test tests/backend.test.mjs",
+    "backup": "node scripts/backup.mjs"
+  }
+}

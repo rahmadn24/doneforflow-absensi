@@ -28,3 +28,27 @@ Tanggal: 18 Des 2026 · Metode: Chromium headless (screenshot 1440×1100 & 390×
 - Kirim laporan WhatsApp di demo membuka `wa.me` nomor contoh; pengiriman otomatis terjadwal adalah pekerjaan backend pemasangan klien, bukan template statis ini.
 - Halaman Kelola Tim/Dashboard Owner di demo terbuka tanpa PIN owner (agar bisa dicoba); penguncian PIN owner masuk checklist pemasangan di README.
 - Belum deploy publik: demo berjalan lokal. Deploy = keputusan DevOps/Ryan (subdomain demo).
+
+## QA backend nyata v2 — 18 Des 2026 (terpisah dari pembuat, server fresh + Chromium CDP)
+- `npm test` **13/13 PASS**: health+client_id, bootstrap tanpa bocor PIN/nomor HP, endpoint owner
+  tanpa login 401 semua, **PIN salah 401 `pin_wrong`**, token palsu ditolak, check-in -> token sekali
+  pakai -> dobel 409 -> check-out, login owner salah/benar + cookie HttpOnly, dashboard/rekap/
+  laporan/CSV konsisten, tambah karyawan PIN `scrypt$` di DB (bukan plaintext) + izin masuk laporan,
+  koreksi owner 485 menit + nonaktif hilang dari grid, event `attendance.daily` v1 + tanda tangan
+  HMAC webhook terverifikasi + idempoten (kirim sekali), export.json tanpa hash, **lockout setelah
+  5x PIN salah (bahkan PIN benar ikut 429)**, **restart server data persisten** dari SQLite sama.
+- QA UI Chromium (desktop 1440 + mobile 390) **15/15 PASS**: banner demo dari server, 8 kartu dari
+  API, harga exact, `localStorage.length === 0`, **PIN salah 9999 ditolak di UI dengan pesan server**,
+  PIN benar membuka aksi, check-in tercatat, dashboard terkunci login owner, password salah ditolak,
+  login benar -> KPI server, rekap 8 baris, laporan WA server, kelola tim + reset PIN, mobile tanpa
+  overflow, nol console error.
+- Restart persisten live: stats sebelum/sesudah restart identik (hadir 8/8, catatan check-in QA tetap),
+  104 baris attendance di SQLite, `pin_hash` berawalan `scrypt$16384$`, backup VACUUM INTO terbuat.
+- Screenshot baru: `backend-desktop-absen.png`, `backend-desktop-pin-salah.png`,
+  `backend-desktop-login-owner.png`, `backend-desktop-owner.png`, `backend-desktop-rekap.png`,
+  `backend-desktop-laporan.png`, `backend-desktop-tim.png`, `backend-mobile-absen.png`,
+  `backend-mobile-modal-pin.png`, `backend-mobile-owner.png`.
+- Catatan jujur: check-in QA malam hari tercatat "terlambat 583 menit" karena shift contoh 09:00 —
+  perilaku benar (jam server), bukan cacat. Pengiriman laporan WA terjadwal otomatis tetap butuh
+  gateway WhatsApp resmi yang disepakati; event harian server + teks laporan sudah siap.
+  Belum deploy publik/VPS: menunggu keputusan DevOps/Ryan.

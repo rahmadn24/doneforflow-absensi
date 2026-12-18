@@ -48,3 +48,16 @@ Gate: Product Design (UI/UX owner) → copywriter → software engineer → QA t
   dengan total jam & rata-rata masuk; ekspor CSV (BOM UTF-8, koma desimal ala Excel ID);
   laporan teks format WhatsApp (*tebal*) dari data yang sama dengan rekap.
 - Validasi kelola tim: nama ≥3, jabatan wajib, PIN tepat 4 digit, WA format 62…, anti nama dobel aktif.
+
+## Backend nyata v2 (18 Des 2026, perintah Ryan: jangan localStorage)
+- Arsitektur mengikuti platform ARSITEKTUR-SCALABLE: 1 klien = 1 instance Node + 1 file SQLite,
+  satu `client_id`, event v1 `attendance.daily` (outbox + HMAC `x-dff-signature` + retry + idempoten
+  per tanggal), `GET /health`, export CSV/JSON milik klien. Zero dependency (node:http + node:sqlite)
+  supaya instance murah & tidak ada rantai supply-chain; cap compose 192MB.
+- Auth: PIN karyawan ter-hash scrypt di server, verifikasi server -> token aksi 15 menit sekali pakai,
+  lockout 5x salah/5 menit per karyawan+IP. Dashboard/rekap/laporan/tim terkunci login password owner
+  (cookie HttpOnly 12 jam, sesi ter-hash di DB). Bootstrap publik tidak memuat PIN/nomor HP.
+- Waktu mengikuti timezone bisnis klien (server), bukan perangkat; shift lewat tengah malam didukung
+  check-out catatan kemarin. Koreksi owner + audit log. Backup = VACUUM INTO satu file.
+- Frontend visual/copy tidak berubah dari gate sebelumnya; ditambah view Login Owner sekeluarga visual,
+  banner demo & hint PIN kini dinamis dari server (hilang otomatis di mode produksi).

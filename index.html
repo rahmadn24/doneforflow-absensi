@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="assets/styles.css">
 </head>
 <body>
-<div class="demo-banner">DEMO TEMPLATE — nama bisnis, karyawan, dan nomor WhatsApp adalah contoh. Coba check-in-nya (PIN demo <b>1234</b>), data tersimpan di browser kamu saja.</div>
+<div class="demo-banner hidden" id="demoBanner"></div>
 
 <div class="shell">
   <!-- ===== Sidebar (desktop) ===== -->
@@ -34,6 +34,7 @@
       <p class="side-sub">+ Rp199rb/bln · hosting, pemeliharaan &amp; laporan termasuk</p>
       <button class="btn amber wide" data-nav="paket">Lihat isi paket</button>
     </div>
+    <button class="btn ghost wide hidden" id="logoutBtn">Logout owner</button>
     <p class="side-foot">Absensi &amp; Laporan Tim<br>oleh <b>DoneForFlow</b></p>
   </aside>
 
@@ -134,7 +135,7 @@
       <div class="page-head">
         <span class="chip">Laporan harian</span>
         <h1>Laporan Buat Owner</h1>
-        <p>Setiap hari owner terima ringkasan rapi di WhatsApp: siapa hadir, siapa terlambat, siapa belum masuk. Di demo ini kirim manual satu klik; di pemasangan klien terjadwal otomatis tiap pagi &amp; malam.</p>
+        <p>Setiap hari owner terima ringkasan rapi di WhatsApp: siapa hadir, siapa terlambat, siapa belum masuk. Teks dibuat server dari data absensi asli. Kirim manual satu klik di sini; pengiriman terjadwal otomatis mengikuti gateway WhatsApp yang disepakati saat pemasangan.</p>
       </div>
       <div class="two-col">
         <div class="wa-phone" aria-label="Pratinjau pesan WhatsApp">
@@ -150,7 +151,7 @@
             <button class="btn ghost" id="copyReport">Salin teks</button>
           </div>
           <ul class="check-list">
-            <li><b>Otomatis terjadwal</b> — laporan pagi (siapa belum masuk) &amp; malam (rekap hari ini) di pemasangan klien.</li>
+            <li><b>Event harian server</b> — ringkasan absensi harian dibuat server tiap malam (kontrak event DoneForFlow) untuk laporan/integrasi.</li>
             <li><b>Tanpa aplikasi baru</b> — owner cukup baca WhatsApp, karyawan cukup buka link absensi.</li>
             <li><b>Data sama dengan rekap</b> — angka laporan selalu cocok dengan tabel rekap &amp; CSV.</li>
           </ul>
@@ -163,7 +164,7 @@
       <div class="page-head">
         <span class="chip">Pengaturan</span>
         <h1>Kelola Tim</h1>
-        <p>Tambah karyawan baru, ganti shift, atau nonaktifkan yang sudah resign. Di pemasangan klien, halaman ini terkunci PIN owner.</p>
+        <p>Tambah karyawan baru, ganti shift, atau nonaktifkan yang sudah resign. Halaman ini terkunci login owner; PIN karyawan tersimpan ter-hash di server.</p>
       </div>
       <div class="two-col">
         <div class="card">
@@ -187,6 +188,24 @@
           <ul class="list" id="teamList"></ul>
           <button class="btn ghost wide" id="resetDemo">↺ Atur ulang data demo</button>
         </div>
+      </div>
+    </section>
+
+    <!-- ===== LOGIN OWNER ===== -->
+    <section id="view-login" class="view hidden">
+      <div class="page-head">
+        <span class="chip">Khusus owner</span>
+        <h1>Login Owner</h1>
+        <p>Dashboard, rekap, laporan, dan kelola tim terkunci password owner. Karyawan tetap absen tanpa login, cukup PIN pribadi.</p>
+      </div>
+      <div class="card login-card">
+        <h3>Masuk sebagai owner</h3>
+        <form id="loginForm" novalidate>
+          <label>Password owner<input id="loginPassword" type="password" autocomplete="current-password" required placeholder="Password owner"></label>
+          <p class="form-error hidden" id="loginError" role="alert"></p>
+          <button class="btn primary wide" type="submit">Masuk dashboard</button>
+        </form>
+        <p class="sub">Sesi owner berlaku 12 jam di perangkat ini. Lupa password? Hubungi DoneForFlow untuk reset lewat server.</p>
       </div>
     </section>
 
@@ -262,7 +281,7 @@
     <p class="modal-status" id="modalStatus"></p>
 
     <div id="pinBlock">
-      <p class="pin-label">Masukkan PIN kamu <span class="pin-hint">(demo: 1234)</span></p>
+      <p class="pin-label">Masukkan PIN kamu <span class="pin-hint hidden" id="pinHint">(demo: 1234)</span></p>
       <div class="pin-dots" id="pinDots"><span></span><span></span><span></span><span></span></div>
       <div class="pin-pad" id="pinPad">
         <button data-digit="1">1</button><button data-digit="2">2</button><button data-digit="3">3</button>
@@ -285,7 +304,6 @@
 
 <div class="toast hidden" id="toast" role="status"></div>
 
-<script src="assets/config.js"></script>
 <script src="assets/app.js"></script>
 </body>
 </html>

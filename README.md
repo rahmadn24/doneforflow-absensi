@@ -1,63 +1,90 @@
 # Template Absensi & Laporan Tim — DoneForFlow
 
 Paket **Absensi & Laporan Tim: setup Rp499rb + Rp199rb/bln** (harga exact perintah Ryan, 18 Des 2026).
+Positioning: absensi ini pintu masuk murah; upsell lengkapnya **DoneForFlow HRIS** (dulu KantorKit, nama dibuang 18 Des 2026) untuk data karyawan, cuti, dan payroll.
 Absensi karyawan siap pasang klien: **check-in/out PIN, izin/sakit, dashboard owner, rekap + ekspor CSV, laporan harian WhatsApp, kelola tim & shift**.
+
+**Backend nyata (v2, 18 Des 2026): Node + SQLite persisten per klien — tidak ada lagi data di browser/localStorage.**
+Mengikuti `ARSITEKTUR-SCALABLE.md` platform: 1 klien = 1 instance + 1 volume SQLite, satu `client_id`,
+event kontrak v1, health endpoint, export data milik klien. Zero dependency (Node ≥ 22 bawaan:
+`node:http`, `node:sqlite`, scrypt/HMAC) — tidak ada `npm install`, RAM idle kecil, cap compose 192MB.
 
 Demo contoh: **Kopi Senja** (kedai kopi fiktif Bandung, 8 karyawan contoh, PIN demo `1234`) — semua nama, nomor WhatsApp, dan riwayat kehadiran di demo adalah contoh berlabel, wajib diganti data asli klien sebelum live. Template ini tidak mengarang testimoni/angka untuk klien.
 
 ## Isi paket (scope tetap)
 
-- Check-in/out karyawan pakai PIN pribadi dari HP (tanpa install aplikasi), status tepat waktu/terlambat otomatis vs jam shift + toleransi
+- Check-in/out karyawan pakai PIN pribadi dari HP (tanpa install aplikasi), status tepat waktu/terlambat otomatis vs jam shift + toleransi — **PIN diverifikasi & ter-hash (scrypt) di server**, 5× salah terkunci 5 menit
 - Izin & sakit tercatat dengan catatan, langsung masuk laporan owner
-- Dashboard owner: hadir x/y, terlambat, belum check-in (+ tombol ingatkan via WhatsApp), jam kerja, grafik kehadiran 7 hari, aktivitas terakhir
-- Rekap per periode (hari ini / 7 hari / 30 hari / bulan ini): hadir, terlambat, izin/sakit, total jam, rata-rata jam masuk + **ekspor CSV** buat hitung gaji
-- Laporan harian format WhatsApp ke owner (demo: kirim manual 1 klik / salin teks; pemasangan klien: terjadwal otomatis pagi & malam dari server)
-- Kelola tim: tambah karyawan, shift pagi/siang/full (jam bisa disesuaikan di config), aktif/nonaktif
+- Dashboard owner **terkunci login password owner** (sesi cookie HttpOnly 12 jam): hadir x/y, terlambat, belum check-in (+ tombol ingatkan via WhatsApp), jam kerja, grafik kehadiran 7 hari, aktivitas terakhir
+- Rekap per periode (hari ini / 7 hari / 30 hari / bulan ini / rentang tanggal via API): hadir, terlambat, izin/sakit, total jam, rata-rata jam masuk + **ekspor CSV dari server** buat hitung gaji
+- Laporan harian format WhatsApp dibuat server dari data yang sama dengan rekap (kirim manual 1 klik / salin teks; pengiriman terjadwal otomatis mengikuti gateway WhatsApp resmi yang disepakati)
+- Kelola tim (owner): tambah karyawan, reset PIN, aktif/nonaktif, koreksi catatan absensi via API (tercatat audit log)
+- Sinkron antar perangkat: semua HP membaca/menulis server yang sama; jam & tanggal mengikuti timezone bisnis klien, bukan perangkat
 - Dipasang dengan nama, outlet, dan data tim bisnis klien; responsif desktop + mobile
 
 Di luar scope (custom quote terpisah): absensi selfie + GPS/geofencing, hitung gaji & slip gaji otomatis, multi-outlet laporan terpisah per cabang, integrasi mesin fingerprint.
 
-Biaya bulanan Rp199rb mencakup: hosting, SSL, pengiriman laporan harian terjadwal, pemeliharaan, cadangan data, dan dukungan. Domain/subdomain milik klien atau subdomain DoneForFlow (disepakati saat pemasangan).
+Biaya bulanan Rp199rb mencakup: hosting, SSL, pemeliharaan, cadangan data, dan dukungan. Domain/subdomain milik klien atau subdomain DoneForFlow (disepakati saat pemasangan).
+
+## Menjalankan
+
+```bash
+# Demo (seed Kopi Senja, PIN karyawan 1234; password owner dicetak sekali saat DB pertama dibuat
+# bila OWNER_PASSWORD tidak diisi)
+npm start                      # http://127.0.0.1:8812
+
+# Produksi per klien (Docker, di belakang Caddy/HTTPS)
+cp .env.example .env           # isi CLIENT_ID, INTEGRATION_SECRET, OWNER_PASSWORD, BRAND, dst
+# DEMO_SEED=false wajib untuk klien asli
+docker compose up -d --build
+curl http://127.0.0.1:8812/health
+
+npm test                       # QA backend 13 kasus (PIN salah, auth, event HMAC, restart persisten)
+npm run backup                 # backup SQLite satu file ke backups/ (VACUUM INTO)
+```
 
 ## Cara pasang klien (checklist DevOps/engineer)
 
-1. Salin folder ini per klien: `cp -r doneforflow-template-absensi klien-<nama>`
-2. Edit **`assets/config.js`** — satu-satunya file data:
-   - `brand`, `brandKind`, `outlet` — nama bisnis & outlet klien
-   - `ownerName`, `ownerWhatsApp` — penerima laporan harian (format `62...` tanpa `+`/spasi)
-   - `toleranceMin` — toleransi terlambat (menit)
-   - `shifts` — jam masuk/pulang tiap shift sesuai operasional klien
-   - `employees[]` — nama asli, jabatan, shift, **PIN unik per karyawan** (jangan samakan; demo semua `1234`), nomor WhatsApp karyawan
-   - `salesWhatsApp` — nomor DoneForFlow untuk CTA halaman Paket (atau hapus view Paket untuk instalasi klien murni)
-   - `apiEndpoint` — URL POST JSON server DoneForFlow (langkah 4). Kosong = mode demo lokal, **tidak boleh live ke klien dalam mode ini** karena data hanya di satu browser.
-3. Hapus banner demo di `index.html` (blok `.demo-banner`), label "(contoh)", dan petunjuk PIN demo di modal (`pin-hint`).
-4. Siapkan backend produksi di server DoneForFlow (termasuk biaya bulanan):
-   - Endpoint terima POST JSON per aksi: `{action, employee, role, shift, date, record, brand, outlet, at}` — simpan ke database (mis. Cloudflare D1 / Postgres VPS).
-   - Halaman absensi klien membaca status hari ini dari server agar sinkron antar perangkat (pengembangan saat pemasangan pertama; template demo memakai localStorage).
-   - Cron laporan: pagi (daftar belum check-in per shift) & malam (rekap hari ini) kirim ke WhatsApp owner lewat gateway resmi yang disepakati; format teks sama dengan `reportText()` di `assets/app.js`.
-   - Kunci halaman Kelola Tim & Dashboard Owner dengan PIN owner (template demo terbuka untuk keperluan mencoba).
-5. Deploy file statis (`index.html` + `assets/`) ke hosting: Cloudflare Pages / VPS Caddy / static hosting mana pun. Tidak ada dependency runtime.
-6. QA sebelum live (wajib, lihat `QA.md`): check-in tepat waktu & terlambat, check-out, izin/sakit, PIN salah ditolak, rekap & CSV cocok dengan catatan, laporan terkirim ke nomor owner asli, desktop 1440 + mobile 390, tidak ada sisa data demo (cari kata "contoh", "Kopi Senja", "1234", "6281234567").
-7. Serah terima: latih owner 15 menit (dashboard, rekap, kelola tim), bagikan link absensi ke karyawan + PIN masing-masing secara pribadi.
+1. Provisioning platform menghasilkan `client_id` (`cli_<slug>_<8hex>`) + `INTEGRATION_SECRET` per klien; salin folder ini per klien, isi `.env` dari `.env.example` (jangan commit `.env`).
+2. `DEMO_SEED=false`, `OWNER_PASSWORD` kuat (atau kosongkan: server generate & cetak sekali di log pertama), `BRAND/OUTLET/OWNER_NAME/OWNER_WHATSAPP/TIMEZONE/TOLERANCE_MIN` sesuai klien, `COOKIE_SECURE=true` + `TRUST_PROXY=true` di belakang HTTPS.
+3. Tambah karyawan asli + PIN unik per karyawan lewat halaman Kelola Tim (login owner) — PIN langsung ter-hash server, tidak pernah tampil lagi. Shift bawaan pagi 07:00–15:00 / siang 14:00–22:00 / full 09:00–17:00.
+4. (Opsional integrasi) `EVENT_WEBHOOK_URL` ke penerima event modul lain (mis. CRM `/api/events`): server mengirim event `attendance.daily` kontrak v1 bertanda tangan HMAC `x-dff-signature` tiap `REPORT_TIME` (default 21:00 waktu klien), retry backoff dari outbox, idempoten per tanggal.
+5. Deploy di belakang reverse-proxy HTTPS (Caddy): port container hanya bind `127.0.0.1`, volume `absensi-data` = SQLite klien itu saja. Backup terjadwal: `npm run backup` / salin volume; klien berhenti = arsip satu folder.
+6. QA sebelum live (wajib, lihat `QA.md`): `npm test` hijau, check-in tepat waktu & terlambat, check-out, izin/sakit, PIN salah ditolak + lockout, dashboard terkunci tanpa login, rekap & CSV cocok, laporan ke nomor owner asli, restart container data tetap, desktop 1440 + mobile 390, tidak ada sisa data demo (cari "contoh", "Kopi Senja", "1234", "6281234567").
+7. Serah terima: latih owner 15 menit (login, dashboard, rekap, kelola tim, reset PIN), bagikan link absensi ke karyawan + PIN masing-masing secara pribadi.
 
-## Demo lokal
+## API ringkas
 
-```bash
-python3 -m http.server 8812
-# buka http://127.0.0.1:8812 — PIN demo semua karyawan: 1234
-```
+| Endpoint | Auth | Fungsi |
+|---|---|---|
+| `GET /health` | publik | status, `client_id`, versi, db |
+| `GET /api/bootstrap` | publik | brand/shift/status hari ini (tanpa PIN & nomor HP) |
+| `POST /api/attendance/pin` | PIN karyawan | verifikasi PIN server → token aksi 15 mnt sekali pakai |
+| `POST /api/attendance/action` | token PIN | `in` / `out` / `izin` / `sakit` + catatan |
+| `POST /api/owner/login` · `logout` | password owner | sesi cookie HttpOnly 12 jam, lockout 5× salah |
+| `GET /api/owner/dashboard` · `rekap` · `report` | owner | KPI+grafik, rekap periode, teks laporan WA |
+| `GET/POST/PATCH /api/owner/employees[/:id]` | owner | kelola tim, reset PIN, aktif/nonaktif |
+| `POST /api/owner/attendance/correct` | owner | koreksi catatan (audit log) |
+| `GET /api/owner/export.csv` · `export.json` | owner | ekspor rekap CSV / seluruh data klien (tanpa hash PIN) |
+| `GET /api/owner/events` · `POST /api/owner/events/daily` | owner | status outbox / buat event `attendance.daily` v1 |
 
-Data demo tersimpan di `localStorage` browser (`dff-absensi-v1`); tombol "Atur ulang data demo" di Kelola Tim mengembalikan tim contoh awal.
+Keamanan: PIN & password owner scrypt+salt, perbandingan timing-safe, rate-limit/lockout per karyawan+IP,
+token sesi tersimpan ter-hash, security header + CSP, body limit, error JSON terstruktur,
+audit log aksi owner/absensi, secret tidak pernah ke browser/Git.
 
 ## Struktur
 
 ```
-index.html          <- 6 view: Absen, Dashboard Owner, Rekap, Laporan, Kelola Tim, Paket
-assets/config.js    <- edit ini saat pasang klien (brand, owner, shift, karyawan, endpoint)
-assets/app.js       <- logika absensi, rekap, CSV, laporan, seed data contoh
-assets/styles.css   <- design system DoneForFlow (token warna brand)
-DESIGN.md           <- keputusan gate Product Design + copywriter + engineer
-QA.md               <- hasil QA real-case + screenshot di qa/
+index.html            <- 7 view: Absen, Login Owner, Dashboard, Rekap, Laporan, Kelola Tim, Paket
+assets/app.js         <- frontend ke API server (tanpa penyimpanan browser)
+assets/styles.css      <- design system DoneForFlow (token warna brand)
+server/app.mjs         <- backend Node+SQLite: auth, absensi, rekap, laporan, event v1, export, health
+server/index.mjs       <- entrypoint (cetak password owner awal sekali bila digenerate)
+server/seed-demo.json  <- data contoh demo berlabel (hanya DEMO_SEED=true)
+tests/backend.test.mjs <- QA backend 13 kasus (npm test)
+scripts/backup.mjs     <- backup SQLite satu file
+Dockerfile, docker-compose.yml, .env.example
+DESIGN.md / QA.md      <- keputusan gate + bukti QA (screenshot di qa/)
 ```
 
 ## Gate produksi (aturan DoneForFlow)

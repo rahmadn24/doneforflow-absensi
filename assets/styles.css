@@ -284,3 +284,8 @@ details p{color:var(--muted);margin:.5rem 0 0}
   .form-2{grid-template-columns:1fr}
   .clock-time{font-size:2.7rem}
 }
+
+/* login owner (backend nyata) */
+.login-card{max-width:440px}
+.login-card label{display:block;font-weight:600;margin:.8rem 0}
+.login-card input{width:100%;margin-top:.35rem}
