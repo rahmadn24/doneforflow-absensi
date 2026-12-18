@@ -1,7 +1,7 @@
 # Template Absensi & Laporan Tim — DoneForFlow
 
 Paket **Absensi & Laporan Tim: setup Rp499rb + Rp199rb/bln** (harga exact perintah Ryan, 18 Des 2026).
-Positioning: absensi ini pintu masuk murah; upsell lengkapnya **DoneForFlow HRIS** (dulu KantorKit, nama dibuang 18 Des 2026) untuk data karyawan, cuti, dan payroll.
+Positioning: absensi ini pintu masuk murah; upsell lengkapnya **DoneForFlow HRIS** (dulu KantorKit, nama dibuang 18 Des 2026) untuk data karyawan, absensi, cuti, dan workflow. Payroll/BPJS/PPh 21 di HRIS **belum ada** dan tidak dijanjikan.
 Absensi karyawan siap pasang klien: **check-in/out PIN, izin/sakit, dashboard owner, rekap + ekspor CSV, laporan harian WhatsApp, kelola tim & shift**.
 
 **Backend nyata (v2, 18 Des 2026): Node + SQLite persisten per klien — tidak ada lagi data di browser/localStorage.**

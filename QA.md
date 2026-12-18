@@ -52,3 +52,25 @@ Tanggal: 18 Des 2026 · Metode: Chromium headless (screenshot 1440×1100 & 390×
   perilaku benar (jam server), bukan cacat. Pengiriman laporan WA terjadwal otomatis tetap butuh
   gateway WhatsApp resmi yang disepakati; event harian server + teks laporan sudah siap.
   Belum deploy publik/VPS: menunggu keputusan DevOps/Ryan.
+
+
+## Audit ulang 18 Des 2026 malam (perintah Ryan: matang, standar jual)
+- `npm test` diulang: **13/13 PASS** (health/client_id, bootstrap tanpa
+  bocor PIN/HP, owner tanpa login 401, PIN salah 401 + lockout 5×,
+  check-in/out, login owner cookie HttpOnly, dashboard/rekap/laporan/CSV
+  konsisten, PIN scrypt di DB, koreksi + audit, event attendance.daily
+  HMAC idempoten, export tanpa hash, restart persisten).
+- Audit kode: nol localStorage/sessionStorage di frontend, innerHTML
+  selalu lewat esc() untuk data karyawan, CSP + security header,
+  PIN/password scrypt + timing-safe, sesi owner cookie HttpOnly 12 jam,
+  audit log, event kontrak v1 client_id + HMAC outbox.
+- Screenshot segar server demo lokal: `qa/audit-desktop-absen.png`
+  (1440px) + `qa/audit-mobile-absen.png` (390px), scrollWidth ==
+  innerWidth, banner demo + PIN contoh berlabel, harga exact tampil.
+- Copy diperbaiki: README tidak lagi menyebut payroll sebagai isi HRIS
+  (belum ada). "Ekspor CSV buat hitung gaji" tetap jujur (bahan hitung,
+  bukan hitung gaji otomatis; itu di luar scope tertulis).
+- Verdict: **lolos sebagai template siap pasang klien** dengan checklist
+  pemasangan README (DEMO_SEED=false, password owner kuat, HTTPS).
+  Belum deploy publik; kirim WA terjadwal otomatis tetap butuh gateway
+  WhatsApp resmi yang disepakati.
