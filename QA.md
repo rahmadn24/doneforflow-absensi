@@ -74,3 +74,28 @@ Tanggal: 18 Des 2026 · Metode: Chromium headless (screenshot 1440×1100 & 390×
   pemasangan README (DEMO_SEED=false, password owner kuat, HTTPS).
   Belum deploy publik; kirim WA terjadwal otomatis tetap butuh gateway
   WhatsApp resmi yang disepakati.
+
+## Audit celah kategori 18 Des 2026 malam (child agent, standar Ryan)
+Celah ditemukan & ditutup: koreksi absensi hanya ada di API (owner tidak bisa
+dari UI) dan tanpa alasan wajib; lembur tidak dihitung; izin/sakit/cuti
+tercampur dan cuti tidak bisa dipilih karyawan; jam shift/toleransi tidak bisa
+diatur owner padahal paket menjanjikan "jam bisa disesuaikan"; rentang tanggal
+rekap hanya via API; tidak ada bukti lokasi; endpoint mutasi tanpa cek Origin
+(CSRF) dan tanpa cek content-type; ekspor CSV rentan formula-injection; PIN
+lemah 1234 diterima untuk karyawan baru; lockout PIN hanya per IP.
+- `npm test` **17/17 PASS** (4 test baru: PIN lemah ditolak + Origin asing 403
+  + content-type 415; koreksi tanpa alasan 400, beralasan masuk audit
+  sebelum→sesudah, audit owner-only, settings shift/toleransi validasi;
+  lembur 120 mnt dari kerja 07:00–17:00 shift pagi, rekap terpisah
+  izin/sakit/cuti/tanpa catatan, CSV anti formula; lokasi check-in tersimpan,
+  koordinat tidak bocor ke respons publik/bootstrap, owner melihat link lokasi,
+  aksi cuti masuk laporan).
+- QA browser baru `qa/run-qa.mjs` **13/13 PASS** desktop+mobile (modal aksi
+  izin/sakit/cuti + toggle lokasi, check-in berlokasi via geolocation
+  override, link lokasi di dashboard owner, kolom lembur/cuti rekap, koreksi
+  tanpa alasan ditolak UI, koreksi beralasan masuk riwayat audit, form jam
+  shift, mobile tanpa overflow, nol console error). Screenshot
+  `qa/audit2-*.png` diperiksa visual.
+Sisa jujur: selfie, geofencing radius, hitung gaji/lembur berbayar, roster
+shift per hari, multi-outlet, fingerprint tetap di luar scope tertulis.
+Lembur = di atas durasi shift, belum potong istirahat — dinyatakan di UI/README.

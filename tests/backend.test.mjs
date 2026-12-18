@@ -16,9 +16,9 @@ let app, base, cookie = "", empId, newEmpId;
 let webhookHits = [];
 let webhook;
 
-async function req(path, { method = "GET", body, token, cookie: c } = {}) {
+async function req(path, { method = "GET", body, token, cookie: c, headers: extra = {} } = {}) {
   const res = await fetch(base + path, { method,
-    headers: { "Content-Type": "application/json",
+    headers: { "Content-Type": "application/json", ...extra,
       ...(token ? { Authorization: "Bearer " + token } : {}),
       ...(c ? { Cookie: c } : {}) },
     body: body ? JSON.stringify(body) : undefined });
@@ -141,17 +141,17 @@ test("dashboard, rekap, laporan, CSV dari server konsisten", async () => {
 
 test("tambah karyawan: PIN ter-hash di DB, bisa absen izin, validasi jalan", async () => {
   const badPhone = await owner("/api/owner/employees", { method: "POST", body: {
-    name: "Andi Saputra", role: "Barista", shift: "pagi", pin: "4321", phone: "081234567890" } });
+    name: "Andi Saputra", role: "Barista", shift: "pagi", pin: "8642", phone: "081234567890" } });
   assert.equal(badPhone.status, 400);
   const created = await owner("/api/owner/employees", { method: "POST", body: {
-    name: "Andi Saputra", role: "Barista", shift: "pagi", pin: "4321", phone: "6281234567010" } });
+    name: "Andi Saputra", role: "Barista", shift: "pagi", pin: "8642", phone: "6281234567010" } });
   assert.equal(created.status, 201, created.text);
   newEmpId = created.json.employee.id;
   const row = app.db.prepare("SELECT pin_hash FROM employees WHERE id=?").get(newEmpId);
   assert.match(row.pin_hash, /^scrypt\$/);
-  assert.ok(!row.pin_hash.includes("4321"));
+  assert.ok(!row.pin_hash.includes("8642"));
   const pin = await req("/api/attendance/pin", { method: "POST",
-    body: { employee_id: newEmpId, pin: "4321" } });
+    body: { employee_id: newEmpId, pin: "8642" } });
   assert.equal(pin.status, 200);
   const izin = await req("/api/attendance/action", { method: "POST", token: pin.json.token,
     body: { action: "izin", note: "urusan keluarga" } });
@@ -199,6 +199,94 @@ test("export.json milik klien tanpa pin_hash", async () => {
   assert.equal(r.status, 200);
   assert.ok(r.json.attendance.length > 50);
   assert.ok(!r.text.includes("pin_hash") && !r.text.includes("scrypt$"));
+});
+
+test("PIN lemah ditolak, CSRF origin asing + content-type salah ditolak", async () => {
+  for (const pin of ["1234", "1111", "4321"]) {
+    const r = await owner("/api/owner/employees", { method: "POST", body: {
+      name: "PIN Lemah", role: "Staf", shift: "pagi", pin, phone: "" } });
+    assert.equal(r.status, 400, pin);
+  }
+  const csrf = await owner("/api/owner/attendance/correct", { method: "POST",
+    headers: { Origin: "https://situs-jahat.example" },
+    body: { employee_id: newEmpId, status: "izin", note: "coba csrf" } });
+  assert.equal(csrf.status, 403);
+  const ct = await fetch(base + "/api/owner/attendance/correct", { method: "POST",
+    headers: { "Content-Type": "text/plain", Cookie: cookie }, body: "halo" });
+  assert.equal(ct.status, 415);
+});
+
+test("koreksi wajib beralasan + audit terbaca owner, pengaturan shift/toleransi", async () => {
+  const noReason = await owner("/api/owner/attendance/correct", { method: "POST", body: {
+    employee_id: newEmpId, status: "hadir", check_in: "07:00", check_out: "15:00", note: "" } });
+  assert.equal(noReason.status, 400);
+  const ok = await owner("/api/owner/attendance/correct", { method: "POST", body: {
+    employee_id: newEmpId, status: "hadir", check_in: "07:00", check_out: "16:00",
+    note: "lupa check-out, konfirmasi WA" } });
+  assert.equal(ok.status, 200, ok.text);
+  assert.equal((await req("/api/owner/audit")).status, 401);
+  const audit = await owner("/api/owner/audit?limit=20");
+  assert.ok(audit.json.audit.some((a) => a.action === "attendance.correct" &&
+    a.detail.includes("lupa check-out")), "audit koreksi + alasan tercatat");
+  const badShift = await owner("/api/owner/settings", { method: "PUT", body: {
+    shifts: { pagi: { label: "Pagi", start: "07:00", end: "07:00" } } } });
+  assert.equal(badShift.status, 400);
+  const set = await owner("/api/owner/settings", { method: "PUT", body: {
+    toleranceMin: 15, shifts: { pagi: { label: "Pagi", start: "07:00", end: "15:00" } } } });
+  assert.equal(set.status, 200, set.text);
+  assert.equal(set.json.tolerance_min, 15);
+  await owner("/api/owner/settings", { method: "PUT", body: { toleranceMin: 10 } });
+});
+
+test("lembur + rekap terpisah izin/sakit/cuti + CSV anti formula", async () => {
+  const boot = await req("/api/bootstrap");
+  const pagi = boot.json.employees.find((e) => e.shift === "pagi");
+  const date = "2026-01-05";
+  const fix = await owner("/api/owner/attendance/correct", { method: "POST", body: {
+    employee_id: pagi.id, date, status: "hadir", check_in: "07:00", check_out: "17:00",
+    note: "uji lembur" } });
+  assert.equal(fix.status, 200, fix.text);
+  const evil = await owner("/api/owner/employees", { method: "POST", body: {
+    name: "=HYPERLINK(jahat)", role: "Staf", shift: "full", pin: "9753", phone: "" } });
+  assert.equal(evil.status, 201, evil.text);
+  const r = await owner(`/api/owner/rekap?from=${date}&to=${date}`);
+  const row = r.json.rows.find((x) => x.employee.id === pagi.id);
+  assert.equal(row.hadir, 1);
+  assert.equal(row.work_minutes, 600);
+  assert.equal(row.overtime_minutes, 120, "2 jam di atas shift pagi 8 jam");
+  assert.ok("izin" in row && "sakit" in row && "cuti" in row && "tanpa_catatan" in row);
+  const csv = await owner(`/api/owner/export.csv?from=${date}&to=${date}`);
+  assert.match(csv.text, /Lembur \(jam\)/);
+  assert.ok(csv.text.includes("'=HYPERLINK"), "sel formula CSV dinetralkan");
+});
+
+test("lokasi check-in tersimpan untuk owner saja + aksi cuti", async () => {
+  const created = await owner("/api/owner/employees", { method: "POST", body: {
+    name: "Lokasi Uji", role: "Kasir", shift: "full", pin: "8642", phone: "" } });
+  assert.equal(created.status, 201, created.text);
+  const id = created.json.employee.id;
+  const pin = await req("/api/attendance/pin", { method: "POST", body: { employee_id: id, pin: "8642" } });
+  const masuk = await req("/api/attendance/action", { method: "POST", token: pin.json.token,
+    body: { action: "in", geo: { lat: -6.914744, lng: 107.60981, accuracy: 12 } } });
+  assert.equal(masuk.status, 200, masuk.text);
+  assert.equal(masuk.json.record.has_location, true);
+  assert.ok(!masuk.text.includes("-6.914744"), "koordinat tidak balik ke publik");
+  const boot = await req("/api/bootstrap");
+  assert.ok(!boot.text.includes("107.60981"), "koordinat tidak bocor di bootstrap publik");
+  const dash = await owner("/api/owner/dashboard");
+  const act = dash.json.activity.find((a) => a.name === "Lokasi Uji");
+  assert.ok(act?.in_location && Math.abs(act.in_location.lat + 6.914744) < 1e-9,
+    "owner melihat lokasi check-in");
+  const cutiEmp = await owner("/api/owner/employees", { method: "POST", body: {
+    name: "Cuti Uji", role: "Staf", shift: "siang", pin: "8642", phone: "" } });
+  const pin2 = await req("/api/attendance/pin", { method: "POST",
+    body: { employee_id: cutiEmp.json.employee.id, pin: "8642" } });
+  const cuti = await req("/api/attendance/action", { method: "POST", token: pin2.json.token,
+    body: { action: "cuti", note: "cuti tahunan disetujui" } });
+  assert.equal(cuti.status, 200, cuti.text);
+  assert.equal(cuti.json.record.status, "cuti");
+  const report = await owner("/api/owner/report");
+  assert.match(report.json.text, /Cuti Uji — Cuti/);
 });
 
 test("lockout PIN setelah 5x salah", async () => {

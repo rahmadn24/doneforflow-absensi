@@ -61,3 +61,13 @@ Gate: Product Design (UI/UX owner) → copywriter → software engineer → QA t
   check-out catatan kemarin. Koreksi owner + audit log. Backup = VACUUM INTO satu file.
 - Frontend visual/copy tidak berubah dari gate sebelumnya; ditambah view Login Owner sekeluarga visual,
   banner demo & hint PIN kini dinamis dari server (hilang otomatis di mode produksi).
+
+## Audit celah 18 Des 2026 malam
+- Modal aksi: tombol Cuti (biru) sejajar Izin/Sakit + toggle lokasi bukti
+  kehadiran (default nyala, bisa dimatikan, copy jujur hanya owner yang lihat).
+- Rekap: rentang tanggal kustom, kolom izin/sakit/cuti/tanpa catatan/lembur,
+  kartu Koreksi absensi (alasan wajib) + Riwayat audit berlabel Bahasa
+  Indonesia di bawah detail hari ini.
+- Kelola Tim: kartu Jam shift & toleransi (3 shift × nama/mulai/selesai).
+- Link 📍 lokasi di aktivitas owner & detail hari ini (Google Maps), koordinat
+  tidak pernah tampil di halaman publik karyawan.

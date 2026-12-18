@@ -2,7 +2,7 @@
 
 Paket **Absensi & Laporan Tim: setup Rp499rb + Rp199rb/bln** (harga exact perintah Ryan, 18 Des 2026).
 Positioning: absensi ini pintu masuk murah; upsell lengkapnya **DoneForFlow HRIS** (dulu KantorKit, nama dibuang 18 Des 2026) untuk data karyawan, absensi, cuti, dan workflow. Payroll/BPJS/PPh 21 di HRIS **belum ada** dan tidak dijanjikan.
-Absensi karyawan siap pasang klien: **check-in/out PIN, izin/sakit, dashboard owner, rekap + ekspor CSV, laporan harian WhatsApp, kelola tim & shift**.
+Absensi karyawan siap pasang klien: **check-in/out PIN + lokasi opsional, izin/sakit/cuti, dashboard owner, rekap lembur + ekspor CSV, koreksi beralasan + audit, laporan harian WhatsApp, kelola tim & shift**.
 
 **Backend nyata (v2, 18 Des 2026): Node + SQLite persisten per klien — tidak ada lagi data di browser/localStorage.**
 Mengikuti `ARSITEKTUR-SCALABLE.md` platform: 1 klien = 1 instance + 1 volume SQLite, satu `client_id`,
@@ -13,16 +13,17 @@ Demo contoh: **Kopi Senja** (kedai kopi fiktif Bandung, 8 karyawan contoh, PIN d
 
 ## Isi paket (scope tetap)
 
-- Check-in/out karyawan pakai PIN pribadi dari HP (tanpa install aplikasi), status tepat waktu/terlambat otomatis vs jam shift + toleransi — **PIN diverifikasi & ter-hash (scrypt) di server**, 5× salah terkunci 5 menit
-- Izin & sakit tercatat dengan catatan, langsung masuk laporan owner
+- Check-in/out karyawan pakai PIN pribadi dari HP (tanpa install aplikasi), status tepat waktu/terlambat otomatis vs jam shift + toleransi — **PIN diverifikasi & ter-hash (scrypt) di server**, 5× salah terkunci 5 menit (+ kunci global anti ganti IP), PIN lemah (1234/berulang) ditolak saat dibuat/direset
+- Lokasi check-in/out opsional sebagai bukti kehadiran (toggle di modal, izin browser; koordinat hanya tampil untuk owner, tidak pernah di bootstrap publik)
+- Izin, sakit & cuti tercatat dengan catatan, langsung masuk laporan owner
 - Dashboard owner **terkunci login password owner** (sesi cookie HttpOnly 12 jam): hadir x/y, terlambat, belum check-in (+ tombol ingatkan via WhatsApp), jam kerja, grafik kehadiran 7 hari, aktivitas terakhir
-- Rekap per periode (hari ini / 7 hari / 30 hari / bulan ini / rentang tanggal via API): hadir, terlambat, izin/sakit, total jam, rata-rata jam masuk + **ekspor CSV dari server** buat hitung gaji
+- Rekap per periode (hari ini / 7 hari / 30 hari / bulan ini / rentang tanggal dari UI): hadir, terlambat (kali + total menit), izin/sakit/cuti terpisah, tanpa catatan, total jam, **lembur tercatat** (jam kerja di atas durasi shift, belum potong istirahat), rata-rata jam masuk + **ekspor CSV dari server** anti formula-injection buat hitung gaji
 - Laporan harian format WhatsApp dibuat server dari data yang sama dengan rekap (kirim manual 1 klik / salin teks; pengiriman terjadwal otomatis mengikuti gateway WhatsApp resmi yang disepakati)
-- Kelola tim (owner): tambah karyawan, reset PIN, aktif/nonaktif, koreksi catatan absensi via API (tercatat audit log)
+- Kelola tim (owner): tambah karyawan, reset PIN, aktif/nonaktif, **atur jam shift + toleransi sendiri**, **koreksi catatan absensi dari UI Rekap dengan alasan wajib** + riwayat audit terbaca owner (sebelum → sesudah + alasan)
 - Sinkron antar perangkat: semua HP membaca/menulis server yang sama; jam & tanggal mengikuti timezone bisnis klien, bukan perangkat
 - Dipasang dengan nama, outlet, dan data tim bisnis klien; responsif desktop + mobile
 
-Di luar scope (custom quote terpisah): absensi selfie + GPS/geofencing, hitung gaji & slip gaji otomatis, multi-outlet laporan terpisah per cabang, integrasi mesin fingerprint.
+Di luar scope (custom quote terpisah): absensi selfie + geofencing outlet (lokasi opsional sudah termasuk, tanpa penegakan radius), hitung gaji/lembur berbayar & slip gaji otomatis, multi-outlet laporan terpisah per cabang, integrasi mesin fingerprint, jadwal shift per hari per karyawan (roster).
 
 Biaya bulanan Rp199rb mencakup: hosting, SSL, pemeliharaan, cadangan data, dan dukungan. Domain/subdomain milik klien atau subdomain DoneForFlow (disepakati saat pemasangan).
 
@@ -39,7 +40,8 @@ cp .env.example .env           # isi CLIENT_ID, INTEGRATION_SECRET, OWNER_PASSWO
 docker compose up -d --build
 curl http://127.0.0.1:8812/health
 
-npm test                       # QA backend 13 kasus (PIN salah, auth, event HMAC, restart persisten)
+npm test                       # QA backend 17 kasus (PIN, auth, koreksi+audit, lembur, lokasi, CSRF, event HMAC, restart)
+node qa/run-qa.mjs             # QA browser real-case desktop+mobile + screenshot qa/audit2-*.png
 npm run backup                 # backup SQLite satu file ke backups/ (VACUUM INTO)
 ```
 
@@ -64,11 +66,12 @@ npm run backup                 # backup SQLite satu file ke backups/ (VACUUM INT
 | `POST /api/owner/login` · `logout` | password owner | sesi cookie HttpOnly 12 jam, lockout 5× salah |
 | `GET /api/owner/dashboard` · `rekap` · `report` | owner | KPI+grafik, rekap periode, teks laporan WA |
 | `GET/POST/PATCH /api/owner/employees[/:id]` | owner | kelola tim, reset PIN, aktif/nonaktif |
-| `POST /api/owner/attendance/correct` | owner | koreksi catatan (audit log) |
+| `POST /api/owner/attendance/correct` | owner | koreksi catatan, alasan wajib (audit sebelum→sesudah) |
+| `PUT /api/owner/settings` · `GET /api/owner/audit` | owner | jam shift + toleransi / riwayat audit |
 | `GET /api/owner/export.csv` · `export.json` | owner | ekspor rekap CSV / seluruh data klien (tanpa hash PIN) |
 | `GET /api/owner/events` · `POST /api/owner/events/daily` | owner | status outbox / buat event `attendance.daily` v1 |
 
-Keamanan: PIN & password owner scrypt+salt, perbandingan timing-safe, rate-limit/lockout per karyawan+IP,
+Keamanan: PIN & password owner scrypt+salt, perbandingan timing-safe, rate-limit/lockout per karyawan+IP dan global, cek Origin (CSRF) + content-type JSON untuk semua mutasi API,
 token sesi tersimpan ter-hash, security header + CSP, body limit, error JSON terstruktur,
 audit log aksi owner/absensi, secret tidak pernah ke browser/Git.
 

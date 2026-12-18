@@ -67,7 +67,7 @@
         </div>
       </div>
       <div id="empGrid" class="emp-grid"></div>
-      <p class="hint">Belum check-in tapi berhalangan? Tap nama kamu lalu pilih <b>Izin / Sakit</b> — owner langsung dapat kabarnya di laporan.</p>
+      <p class="hint">Belum check-in tapi berhalangan? Tap nama kamu lalu pilih <b>Izin / Sakit / Cuti</b> — owner langsung dapat kabarnya di laporan.</p>
     </section>
 
     <!-- ===== OWNER ===== -->
@@ -112,12 +112,18 @@
         </div>
         <button class="btn primary" id="exportCsv">⬇ Ekspor CSV</button>
       </div>
+      <form class="range-row" id="rangeForm">
+        <label>Dari tanggal<input type="date" name="from" required></label>
+        <label>Sampai tanggal<input type="date" name="to" required></label>
+        <button class="btn ghost" type="submit">Terapkan rentang</button>
+      </form>
       <div class="card table-card">
         <div class="table-wrap">
           <table class="table" id="rekapTable">
             <thead><tr>
               <th>Karyawan</th><th>Shift</th><th>Hadir</th><th>Terlambat</th>
-              <th>Izin/Sakit</th><th>Total jam</th><th>Rata-rata masuk</th>
+              <th>Izin</th><th>Sakit</th><th>Cuti</th><th>Tanpa catatan</th>
+              <th>Total jam</th><th>Lembur</th><th>Rata-rata masuk</th>
             </tr></thead>
             <tbody></tbody>
           </table>
@@ -127,6 +133,34 @@
       <div class="card">
         <h3>Detail hari ini</h3>
         <ul class="list" id="todayList"></ul>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <h3>Koreksi absensi</h3>
+          <p class="sub">Lupa check-out atau salah catat? Perbaiki di sini — alasan wajib diisi dan perubahan tercatat di audit, tidak bisa diam-diam.</p>
+          <form id="correctForm" novalidate>
+            <label>Karyawan<select name="employee_id" id="correctEmp"></select></label>
+            <div class="form-2">
+              <label>Tanggal<input type="date" name="date" required></label>
+              <label>Status<select name="status">
+                <option value="hadir">Hadir</option><option value="izin">Izin</option>
+                <option value="sakit">Sakit</option><option value="cuti">Cuti</option>
+              </select></label>
+            </div>
+            <div class="form-2">
+              <label>Jam masuk<input type="time" name="check_in"></label>
+              <label>Jam pulang<input type="time" name="check_out"></label>
+            </div>
+            <label>Alasan koreksi *<input name="note" required placeholder="cth. lupa check-out, konfirmasi via WA"></label>
+            <p class="form-error hidden" id="correctError" role="alert"></p>
+            <button class="btn primary wide" type="submit">Simpan koreksi</button>
+          </form>
+        </div>
+        <div class="card">
+          <h3>Riwayat audit</h3>
+          <p class="sub">Koreksi, reset PIN, perubahan shift, dan login owner — siapa melakukan apa, kapan.</p>
+          <ul class="list audit-list" id="auditList"></ul>
+        </div>
       </div>
     </section>
 
@@ -176,11 +210,21 @@
               <label>Shift
                 <select name="shift" id="shiftSelect"></select>
               </label>
-              <label>PIN (4 digit)<input name="pin" required inputmode="numeric" maxlength="4" placeholder="1234"></label>
+              <label>PIN (4 digit)<input name="pin" required inputmode="numeric" maxlength="4" placeholder="cth. 8642, hindari 1234"></label>
             </div>
             <label>No. WhatsApp (62…)<input name="phone" inputmode="tel" placeholder="62812…" autocomplete="off"></label>
             <p class="form-error hidden" id="addEmpError" role="alert"></p>
             <button class="btn primary wide" type="submit">Tambah ke tim</button>
+          </form>
+        </div>
+        <div class="card">
+          <h3>Jam shift &amp; toleransi</h3>
+          <p class="sub">Diatur owner sendiri, langsung berlaku untuk check-in berikutnya. Catatan lama tidak berubah.</p>
+          <form id="shiftForm" novalidate>
+            <div id="shiftFields"></div>
+            <label>Toleransi terlambat (menit)<input name="toleranceMin" type="number" min="0" max="120" step="1"></label>
+            <p class="form-error hidden" id="shiftError" role="alert"></p>
+            <button class="btn primary wide" type="submit">Simpan jam shift</button>
           </form>
         </div>
         <div class="card">
@@ -222,12 +266,13 @@
           <p class="price"><small>Rp</small>499rb <span>setup sekali</span></p>
           <p class="price-month">+ <b>Rp199rb/bulan</b> — hosting, pemeliharaan, laporan &amp; dukungan</p>
           <ul class="check-list">
-            <li>Check-in/out karyawan pakai PIN pribadi, status tepat waktu/terlambat otomatis</li>
-            <li>Izin &amp; sakit tercatat, langsung masuk laporan owner</li>
+            <li>Check-in/out karyawan pakai PIN pribadi + lokasi opsional, status tepat waktu/terlambat otomatis</li>
+            <li>Izin, sakit &amp; cuti tercatat, langsung masuk laporan owner</li>
             <li>Dashboard owner: siapa hadir, siapa belum masuk, grafik 7 hari</li>
-            <li>Rekap per periode + ekspor CSV buat hitung gaji</li>
+            <li>Rekap per periode/rentang tanggal: hadir, terlambat, izin/sakit/cuti, lembur tercatat + ekspor CSV buat hitung gaji</li>
+            <li>Koreksi absensi beralasan dengan riwayat audit (tidak bisa ubah diam-diam)</li>
             <li>Laporan harian otomatis ke WhatsApp owner (pagi &amp; malam)</li>
-            <li>Kelola tim &amp; shift (pagi/siang/full, jam bisa disesuaikan)</li>
+            <li>Kelola tim &amp; shift (pagi/siang/full — jam &amp; toleransi diatur owner sendiri)</li>
             <li>Dipasang dengan nama, logo &amp; data tim bisnis kamu</li>
           </ul>
           <a class="btn amber wide" id="ctaWa" target="_blank" rel="noopener">Minta dipasang via WhatsApp</a>
@@ -242,7 +287,7 @@
           </ol>
           <h3>Di luar paket (quote terpisah)</h3>
           <ul class="check-list muted">
-            <li>Absensi selfie + GPS / geofencing outlet</li>
+            <li>Absensi selfie + geofencing outlet (lokasi check-in opsional sudah termasuk)</li>
             <li>Hitung gaji &amp; slip gaji otomatis</li>
             <li>Multi-outlet dengan laporan terpisah per cabang</li>
             <li>Integrasi mesin fingerprint yang sudah ada</li>
@@ -252,7 +297,7 @@
       <div class="card">
         <h3>Sering ditanyakan</h3>
         <details><summary>Karyawan perlu install aplikasi?</summary><p>Tidak. Cukup buka link absensi di browser HP. Link bisa disimpan di layar utama seperti aplikasi.</p></details>
-        <details><summary>Bisa titip absen?</summary><p>Setiap karyawan punya PIN pribadi dan jam absen tercatat persis. Kalau butuh bukti lebih kuat (selfie/GPS), itu add-on quote terpisah.</p></details>
+        <details><summary>Bisa titip absen?</summary><p>Setiap karyawan punya PIN pribadi, jam absen tercatat persis, dan lokasi check-in bisa dilampirkan sebagai bukti (hanya owner yang bisa lihat). Bukti lebih kuat seperti selfie/geofencing adalah add-on quote terpisah.</p></details>
         <details><summary>Kalau karyawan resign atau ada yang baru?</summary><p>Owner bisa tambah/nonaktifkan karyawan sendiri dari halaman Kelola Tim, atau minta kami bantu — termasuk di biaya bulanan.</p></details>
         <details><summary>Biaya bulanan Rp199rb buat apa?</summary><p>Hosting &amp; SSL, pengiriman laporan harian, pemeliharaan, cadangan data, dan dukungan kalau ada kendala.</p></details>
       </div>
@@ -297,6 +342,8 @@
       <label class="note-label">Catatan (opsional)
         <input id="actionNote" placeholder="cth. macet di Dago / pulang lebih awal" autocomplete="off">
       </label>
+      <label class="geo-check"><input type="checkbox" id="geoToggle" checked>
+        <span>Sertakan lokasi check-in/out sebagai bukti kehadiran <small>(hanya owner yang bisa melihat; boleh dimatikan)</small></span></label>
       <div class="action-grid" id="actionGrid"></div>
     </div>
   </div>

@@ -142,6 +142,13 @@ export function createApp(overrides = {}) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL,
       action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');`);
 
+  /* Migrasi lokasi check-in/out (opsional, bukti kehadiran untuk owner saja) */
+  {
+    const cols = db.prepare("PRAGMA table_info(attendance)").all().map((c) => c.name);
+    for (const col of ["in_geo_lat", "in_geo_lng", "in_geo_acc", "out_geo_lat", "out_geo_lng", "out_geo_acc"])
+      if (!cols.includes(col)) db.exec(`ALTER TABLE attendance ADD COLUMN ${col} REAL`);
+  }
+
   const getMeta = (k) => db.prepare("SELECT value FROM meta WHERE key=?").get(k)?.value ?? null;
   const setMeta = (k, v) => db.prepare(
     "INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(k, String(v));
@@ -259,12 +266,28 @@ export function createApp(overrides = {}) {
     if (diff < 0) diff += 1440; // shift lewat tengah malam
     return diff;
   }
+  function shiftMinutes(emp) {
+    const sh = settings.shifts[emp.shift];
+    if (!sh) return 0;
+    let diff = toMin(sh.end) - toMin(sh.start);
+    if (diff <= 0) diff += 1440; // shift lewat tengah malam
+    return diff;
+  }
+  /* Lembur tercatat = jam kerja di atas durasi shift (belum potong istirahat;
+     aturan bayar lembur tetap keputusan owner/HRIS). */
+  const overtimeMinutes = (emp, rec) =>
+    rec && rec.check_out_hm ? Math.max(0, workMinutes(rec) - shiftMinutes(emp)) : 0;
   function publicRecord(rec) {
     if (!rec) return null;
+    /* Koordinat TIDAK pernah ke publik: hanya penanda ada lokasi. */
     return { id: rec.id, employee_id: rec.employee_id, date: rec.date, status: rec.status,
       check_in: rec.check_in_hm, check_out: rec.check_out_hm, late_min: rec.late_min,
-      note: rec.note, work_minutes: workMinutes(rec) };
+      note: rec.note, work_minutes: workMinutes(rec),
+      has_location: rec.in_geo_lat != null || rec.out_geo_lat != null };
   }
+  const ownerRecord = (rec) => rec ? { ...publicRecord(rec),
+    in_location: rec.in_geo_lat != null ? { lat: rec.in_geo_lat, lng: rec.in_geo_lng, accuracy_m: rec.in_geo_acc } : null,
+    out_location: rec.out_geo_lat != null ? { lat: rec.out_geo_lat, lng: rec.out_geo_lng, accuracy_m: rec.out_geo_acc } : null } : null;
   const publicEmp = (e, date) => ({ id: e.id, name: e.name, role: e.role, shift: e.shift,
     hue: e.hue, active: !!e.active, ...(date ? { today: statusOf(e, date) } : {}) });
   const ownerEmp = (e) => ({ ...publicEmp(e), phone: e.phone, created_at: e.created_at });
@@ -277,7 +300,9 @@ export function createApp(overrides = {}) {
       hadir: count(["hadir", "telat", "pulang"]), terlambat: count(["telat"]),
       belum: count(["belum"]), izin: count(["izin", "cuti"]), sakit: count(["sakit"]),
       pulang: count(["pulang"]),
-      work_minutes: rows.reduce((sum, r) => sum + (r.record?.work_minutes || 0), 0), rows };
+      work_minutes: rows.reduce((sum, r) => sum + (r.record?.work_minutes || 0), 0),
+      overtime_minutes: rows.reduce((sum, r) => sum + overtimeMinutes(r.emp, recordOn(r.emp.id, date)), 0),
+      rows };
   }
 
   function periodRange(period, fromQ, toQ) {
@@ -298,17 +323,24 @@ export function createApp(overrides = {}) {
     const range = periodRange(period, fromQ, toQ);
     const keys = dateKeysBetween(range.from, range.to);
     const rows = activeEmps().map((e) => {
-      let hadir = 0, telat = 0, izin = 0, jam = 0, inSum = 0, inCount = 0;
+      let hadir = 0, telat = 0, telatMenit = 0, izin = 0, sakit = 0, cuti = 0,
+        jam = 0, lembur = 0, tercatat = 0, inSum = 0, inCount = 0;
       for (const k of keys) {
         const r = recordOn(e.id, k); if (!r) continue;
+        tercatat++;
         if (r.status === "hadir") {
-          hadir++; jam += workMinutes(r);
-          if (isLate(r)) telat++;
+          hadir++; jam += workMinutes(r); lembur += overtimeMinutes(e, r);
+          if (isLate(r)) { telat++; telatMenit += r.late_min; }
           if (r.check_in_hm) { inSum += toMin(r.check_in_hm); inCount++; }
-        } else izin++;
+        } else if (r.status === "sakit") sakit++;
+        else if (r.status === "cuti") cuti++;
+        else izin++;
       }
-      return { employee: publicEmp(e), hadir, terlambat: telat, izin_sakit: izin,
-        work_minutes: jam, avg_check_in: inCount ? hmOfMin(Math.round(inSum / inCount)) : null };
+      return { employee: publicEmp(e), hadir, terlambat: telat, late_minutes: telatMenit,
+        izin, sakit, cuti, izin_sakit: izin + sakit + cuti,
+        tanpa_catatan: keys.length - tercatat,
+        work_minutes: jam, overtime_minutes: lembur,
+        avg_check_in: inCount ? hmOfMin(Math.round(inSum / inCount)) : null };
     });
     return { ...range, days: keys.length, rows };
   }
@@ -333,7 +365,8 @@ export function createApp(overrides = {}) {
     }
     if (hadir.length) lines.push("", "*Sudah hadir*", hadir.join("\n"));
     if (belum.length) lines.push("", "*Belum check-in*", belum.join("\n"));
-    if (izin.length) lines.push("", "*Izin / sakit*", izin.join("\n"));
+    if (izin.length) lines.push("", "*Izin / sakit / cuti*", izin.join("\n"));
+    if (sum.overtime_minutes > 0) lines.push("", `Lembur tercatat hari ini: *${Math.floor(sum.overtime_minutes / 60)} jam${sum.overtime_minutes % 60 ? " " + (sum.overtime_minutes % 60) + " mnt" : ""}* (di atas durasi shift).`);
     lines.push("", `_Dikirim oleh sistem Absensi DoneForFlow pukul ${today().hm}._`);
     return lines.join("\n");
   }
@@ -351,7 +384,7 @@ export function createApp(overrides = {}) {
       data: { date, brand: settings.brand, outlet: settings.outlet,
         total_active: sum.total, hadir: sum.hadir, terlambat: sum.terlambat,
         belum: sum.belum, izin: sum.izin, sakit: sum.sakit, pulang: sum.pulang,
-        work_minutes: sum.work_minutes,
+        work_minutes: sum.work_minutes, overtime_minutes: sum.overtime_minutes,
         employees: sum.rows.map((r) => ({ name: r.emp.name, role: r.emp.role, shift: r.emp.shift,
           status: r.key, check_in: r.record?.check_in ?? null,
           check_out: r.record?.check_out ?? null, late_min: r.record?.late_min ?? 0 })) },
@@ -408,10 +441,10 @@ export function createApp(overrides = {}) {
       throw new HttpError(429, "locked", `Terlalu banyak percobaan salah. Coba lagi dalam ${mins} menit.`);
     }
   }
-  function recordFail(subject, ip) {
+  function recordFail(subject, ip, threshold = 5, lockMinutes = 5) {
     const row = db.prepare("SELECT * FROM pin_attempts WHERE subject=? AND ip=?").get(subject, ip);
     const fails = (row?.fails || 0) + 1;
-    const locked = fails >= 5 ? Date.now() + 5 * 60000 : 0;
+    const locked = fails >= threshold ? Date.now() + lockMinutes * 60000 : 0;
     db.prepare(`INSERT INTO pin_attempts(subject,ip,fails,locked_until,updated_at) VALUES(?,?,?,?,?)
       ON CONFLICT(subject,ip) DO UPDATE SET fails=excluded.fails,
       locked_until=excluded.locked_until, updated_at=excluded.updated_at`)
@@ -459,6 +492,8 @@ export function createApp(overrides = {}) {
     res.end(body);
   }
   async function readJson(req) {
+    if (!(req.headers["content-type"] || "").includes("application/json"))
+      throw new HttpError(415, "unsupported_media_type", "Content-Type harus application/json.");
     const chunks = []; let size = 0;
     for await (const c of req) { size += c.length; if (size > 65536) throw bad("Body terlalu besar."); chunks.push(c); }
     if (!size) return {};
@@ -467,7 +502,7 @@ export function createApp(overrides = {}) {
   }
   const SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin",
-    "X-Frame-Options": "DENY", "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "X-Frame-Options": "DENY", "Permissions-Policy": "camera=(), microphone=(), geolocation=(self)",
     "Content-Security-Policy": "default-src 'self'; script-src 'self'; " +
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
       "font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; " +
@@ -486,6 +521,8 @@ export function createApp(overrides = {}) {
     if (!settings.shifts[shift]) throw bad("Shift tidak dikenal.");
     if (phone && !/^62[0-9]{8,13}$/.test(phone)) throw bad("Nomor WhatsApp harus format 62… (cth. 6281234567890).");
     if ((requirePin || pin) && !/^[0-9]{4}$/.test(pin)) throw bad("PIN harus tepat 4 digit angka.");
+    if (pin && (/^(\d)\1{3}$/.test(pin) || ["1234", "4321", "0123", "3210", "1230"].includes(pin)))
+      throw bad("PIN terlalu mudah ditebak. Hindari 1234, 4321, atau angka berulang.");
     return { name, role, shift, phone, pin };
   }
 
@@ -522,14 +559,14 @@ export function createApp(overrides = {}) {
       const body = await readJson(req);
       const emp = empById(String(body.employee_id || ""));
       if (!emp || !emp.active) throw new HttpError(404, "not_found", "Karyawan tidak ditemukan / nonaktif.");
-      checkLock(emp.id, ip);
+      checkLock(emp.id, ip); checkLock(emp.id + ":global", "*");
       if (!verifySecret(String(body.pin || ""), emp.pin_hash)) {
-        const locked = recordFail(emp.id, ip);
+        const locked = recordFail(emp.id, ip) || recordFail(emp.id + ":global", "*", 15, 15);
         audit(emp.name, "attendance.pin.failed", ip);
         throw new HttpError(locked ? 429 : 401, locked ? "locked" : "pin_wrong",
           locked ? "PIN salah 5 kali. Terkunci 5 menit demi keamanan." : "PIN salah. Coba lagi ya.");
       }
-      clearFails(emp.id, ip);
+      clearFails(emp.id, ip); clearFails(emp.id + ":global", "*");
       const token = createSession("employee", emp.id, 15 * 60000);
       const t = today();
       return sendJson(res, 200, { token, expires_in_sec: 900,
@@ -545,28 +582,40 @@ export function createApp(overrides = {}) {
       const body = await readJson(req);
       const action = String(body.action || "");
       const note = String(body.note || "").trim().slice(0, 300);
+      const geo = (() => {
+        const g = body.geo;
+        if (!g || typeof g !== "object") return null;
+        const lat = Number(g.lat), lng = Number(g.lng), acc = Number(g.accuracy);
+        if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180)
+          throw bad("Koordinat lokasi tidak valid.");
+        return { lat, lng, acc: Number.isFinite(acc) && acc >= 0 && acc <= 100000 ? Math.round(acc) : null };
+      })();
       const t = today();
       const first = emp.name.split(" ")[0];
       let rec = recordOn(emp.id, t.date);
       let message;
-      if (action === "in" || action === "izin" || action === "sakit") {
+      if (action === "in" || action === "izin" || action === "sakit" || action === "cuti") {
         if (rec) throw new HttpError(409, "already_recorded",
           `Kamu sudah tercatat hari ini (${statusOf(emp, t.date).label}). Hubungi owner bila keliru.`);
         const sh = settings.shifts[emp.shift];
         const late = action === "in" ? Math.max(0, t.minutes - toMin(sh.start)) : 0;
+        const g = action === "in" ? geo : null;
         db.prepare(`INSERT INTO attendance(id,client_id,employee_id,date,status,check_in_at,check_in_hm,
-          late_min,note,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'pin',?,?)`)
+          late_min,note,source,in_geo_lat,in_geo_lng,in_geo_acc,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,'pin',?,?,?,?,?)`)
           .run("att_" + randomBytes(6).toString("hex"), clientId, emp.id, t.date,
             action === "in" ? "hadir" : action,
             action === "in" ? nowIso() : null, action === "in" ? t.hm : null,
-            late, note, nowIso(), nowIso());
+            late, note, g?.lat ?? null, g?.lng ?? null, g?.acc ?? null, nowIso(), nowIso());
         message = action === "in"
           ? (late > settings.toleranceMin
             ? `Check-in tercatat, ${first} — terlambat ${late} menit. Tetap semangat ya!`
             : `Check-in tercatat. Selamat bekerja, ${first}! ✓`)
           : action === "sakit"
             ? `Kabar sakit tercatat & masuk laporan owner. Lekas sembuh, ${first}.`
-            : `Izin tercatat & masuk laporan owner. Terima kasih sudah berkabar, ${first}.`;
+            : action === "cuti"
+              ? `Cuti tercatat & masuk laporan owner. Selamat beristirahat, ${first}.`
+              : `Izin tercatat & masuk laporan owner. Terima kasih sudah berkabar, ${first}.`;
       } else if (action === "out") {
         // dukung shift lewat tengah malam: cari catatan terbuka hari ini / kemarin
         if (!rec || rec.status !== "hadir" || rec.check_out_hm) {
@@ -576,13 +625,15 @@ export function createApp(overrides = {}) {
         if (!rec || rec.status !== "hadir" || rec.check_out_hm)
           throw new HttpError(409, "no_open_checkin", "Belum ada check-in yang bisa di-check-out.");
         db.prepare(`UPDATE attendance SET check_out_at=?, check_out_hm=?,
-          note=CASE WHEN ?<>'' THEN ? ELSE note END, updated_at=? WHERE id=?`)
-          .run(nowIso(), t.hm, note, note, nowIso(), rec.id);
+          note=CASE WHEN ?<>'' THEN ? ELSE note END,
+          out_geo_lat=COALESCE(?,out_geo_lat), out_geo_lng=COALESCE(?,out_geo_lng),
+          out_geo_acc=COALESCE(?,out_geo_acc), updated_at=? WHERE id=?`)
+          .run(nowIso(), t.hm, note, note, geo?.lat ?? null, geo?.lng ?? null, geo?.acc ?? null, nowIso(), rec.id);
         rec = recordOn(emp.id, rec.date);
         const wm = workMinutes(rec);
         message = `Check-out tercatat pukul ${t.hm}. Total kerja ${Math.floor(wm / 60)} jam` +
           (wm % 60 ? ` ${wm % 60} mnt` : "") + `. Hati-hati di jalan, ${first}!`;
-      } else throw bad("Aksi tidak dikenal (in/out/izin/sakit).");
+      } else throw bad("Aksi tidak dikenal (in/out/izin/sakit/cuti).");
       db.prepare("DELETE FROM sessions WHERE token_hash=?").run(session.token_hash); // token sekali pakai
       audit(emp.name, "attendance." + action, t.date);
       return sendJson(res, 200, { ok: true, message, record: publicRecord(recordOn(emp.id, rec?.date || t.date)) });
@@ -591,14 +642,14 @@ export function createApp(overrides = {}) {
     /* --- auth owner --- */
     if (path === "/api/owner/login" && method === "POST") {
       const body = await readJson(req);
-      checkLock("__owner__", ip);
+      checkLock("__owner__", ip); checkLock("__owner__:global", "*");
       if (!verifySecret(String(body.password || ""), getMeta("owner_password_hash"))) {
-        const locked = recordFail("__owner__", ip);
+        const locked = recordFail("__owner__", ip) || recordFail("__owner__:global", "*", 15, 15);
         audit("owner", "owner.login.failed", ip);
         throw new HttpError(locked ? 429 : 401, locked ? "locked" : "password_wrong",
           locked ? "Terlalu banyak percobaan. Terkunci 5 menit." : "Password owner salah.");
       }
-      clearFails("__owner__", ip);
+      clearFails("__owner__", ip); clearFails("__owner__:global", "*");
       const token = createSession("owner", null, 12 * 3600000);
       audit("owner", "owner.login", ip);
       const secure = cfg.cookieSecure || (cfg.trustProxy && req.headers["x-forwarded-proto"] === "https");
@@ -632,11 +683,14 @@ export function createApp(overrides = {}) {
           ORDER BY a.date DESC, COALESCE(a.check_out_hm, a.check_in_hm, '') DESC LIMIT 8`)
           .all(clientId).map((r) => ({ name: r.name, hue: r.hue, date: r.date,
             status: r.status, check_in: r.check_in_hm, check_out: r.check_out_hm,
-            late_min: r.late_min, note: r.note }));
+            late_min: r.late_min, note: r.note,
+            in_location: r.in_geo_lat != null ? { lat: r.in_geo_lat, lng: r.in_geo_lng, accuracy_m: r.in_geo_acc } : null,
+            out_location: r.out_geo_lat != null ? { lat: r.out_geo_lat, lng: r.out_geo_lng, accuracy_m: r.out_geo_acc } : null }));
         return sendJson(res, 200, { date, outlet: settings.outlet,
           tolerance_min: settings.toleranceMin,
           kpi: { hadir: sum.hadir, total: sum.total, terlambat: sum.terlambat,
-            belum: sum.belum, pulang: sum.pulang, work_minutes: sum.work_minutes },
+            belum: sum.belum, pulang: sum.pulang, work_minutes: sum.work_minutes,
+            overtime_minutes: sum.overtime_minutes },
           week,
           missing: sum.rows.filter((r) => r.key === "belum")
             .map((r) => ({ ...ownerEmp(r.emp), shift_label: settings.shifts[r.emp.shift].label,
@@ -648,7 +702,8 @@ export function createApp(overrides = {}) {
         const r = rekap(q.get("period"), q.get("from"), q.get("to"));
         const t = today().date;
         return sendJson(res, 200, { ...r, shifts: settings.shifts,
-          today_detail: activeEmps().map((e) => ({ employee: publicEmp(e), ...statusOf(e, t) })) });
+          today_detail: activeEmps().map((e) => ({ employee: publicEmp(e), ...statusOf(e, t),
+            record: ownerRecord(recordOn(e.id, t)) })) });
       }
 
       if (path === "/api/owner/report" && method === "GET") {
@@ -656,6 +711,37 @@ export function createApp(overrides = {}) {
         return sendJson(res, 200, { date, text: reportText(date),
           owner_name: settings.ownerName, owner_whatsapp: settings.ownerWhatsApp,
           demo: !!settings.demo });
+      }
+
+      if (path === "/api/owner/settings" && method === "PUT") {
+        const body = await readJson(req);
+        const hmOk = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ""));
+        if (body.toleranceMin !== undefined) {
+          const tol = Math.round(Number(body.toleranceMin));
+          if (!Number.isFinite(tol) || tol < 0 || tol > 120) throw bad("Toleransi terlambat harus 0–120 menit.");
+          settings.toleranceMin = tol;
+        }
+        if (body.shifts !== undefined) {
+          if (!body.shifts || typeof body.shifts !== "object") throw bad("Format shift tidak valid.");
+          for (const [key, val] of Object.entries(body.shifts)) {
+            if (!settings.shifts[key]) throw bad(`Shift "${key}" tidak dikenal.`);
+            const label = String(val?.label || "").trim().slice(0, 30);
+            if (!label || !hmOk(val?.start) || !hmOk(val?.end) || val.start === val.end)
+              throw bad(`Shift ${key}: nama dan jam mulai/selesai (HH:MM, tidak sama) wajib valid.`);
+            settings.shifts[key] = { label, start: val.start, end: val.end };
+          }
+        }
+        setMeta("settings", JSON.stringify(settings));
+        audit("owner", "settings.update",
+          `toleransi ${settings.toleranceMin} mnt; ` +
+          Object.values(settings.shifts).map((x) => `${x.label} ${x.start}-${x.end}`).join(", "));
+        return sendJson(res, 200, { tolerance_min: settings.toleranceMin, shifts: settings.shifts });
+      }
+
+      if (path === "/api/owner/audit" && method === "GET") {
+        const limit = Math.min(100, Math.max(1, Math.round(Number(q.get("limit")) || 50)));
+        return sendJson(res, 200, { audit: db.prepare(
+          "SELECT id,at,actor,action,detail FROM audit_log ORDER BY id DESC LIMIT ?").all(limit) });
       }
 
       if (path === "/api/owner/employees" && method === "GET")
@@ -710,6 +796,11 @@ export function createApp(overrides = {}) {
         const inHm = status === "hadir" ? hm(body.check_in) : null;
         const outHm = status === "hadir" ? hm(body.check_out) : null;
         if (status === "hadir" && !inHm) throw bad("Jam masuk (HH:MM) wajib untuk status hadir.");
+        const reason = String(body.note || "").trim();
+        if (reason.length < 3) throw bad("Alasan koreksi wajib diisi (minimal 3 huruf) supaya tercatat di audit.");
+        if (status === "hadir" && outHm && outHm === inHm) throw bad("Jam pulang tidak boleh sama dengan jam masuk.");
+        const before = recordOn(emp.id, date);
+        const beforeTxt = before ? `${before.status} ${before.check_in_hm || "-"}-${before.check_out_hm || "-"}` : "belum tercatat";
         const late = inHm ? Math.max(0, toMin(inHm) - toMin(settings.shifts[emp.shift].start)) : 0;
         db.prepare(`INSERT INTO attendance(id,client_id,employee_id,date,status,check_in_hm,check_out_hm,
             late_min,note,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'owner-correct',?,?)
@@ -718,18 +809,25 @@ export function createApp(overrides = {}) {
             late_min=excluded.late_min, note=excluded.note, source='owner-correct',
             updated_at=excluded.updated_at`)
           .run("att_" + randomBytes(6).toString("hex"), clientId, emp.id, date, status,
-            inHm, outHm, late, String(body.note || "").slice(0, 300), nowIso(), nowIso());
-        audit("owner", "attendance.correct", `${emp.name} ${date} ${status}`);
+            inHm, outHm, late, reason.slice(0, 300), nowIso(), nowIso());
+        audit("owner", "attendance.correct",
+          `${emp.name} ${date}: ${beforeTxt} -> ${status} ${inHm || "-"}-${outHm || "-"}; alasan: ${reason.slice(0, 200)}`);
         return sendJson(res, 200, { record: publicRecord(recordOn(emp.id, date)) });
       }
 
       if (path === "/api/owner/export.csv" && method === "GET") {
         const r = rekap(q.get("period"), q.get("from"), q.get("to"));
-        const csvCell = (v) => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
-        const lines = ["Nama,Jabatan,Shift,Hadir,Terlambat,Izin/Sakit,Total jam kerja,Rata-rata jam masuk"];
+        const csvCell = (v) => {
+          let x = String(v ?? "");
+          if (/^[=+\-@\t\r]/.test(x)) x = "'" + x; // anti formula-injection Excel
+          return /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x;
+        };
+        const lines = ["Nama,Jabatan,Shift,Hadir,Terlambat (kali),Total terlambat (menit),Izin,Sakit,Cuti,Tanpa catatan,Total jam kerja,Lembur (jam),Rata-rata jam masuk"];
         for (const row of r.rows) lines.push([row.employee.name, row.employee.role,
-          settings.shifts[row.employee.shift].label, row.hadir, row.terlambat, row.izin_sakit,
-          (row.work_minutes / 60).toFixed(2).replace(".", ","), row.avg_check_in || "—"]
+          settings.shifts[row.employee.shift].label, row.hadir, row.terlambat, row.late_minutes,
+          row.izin, row.sakit, row.cuti, row.tanpa_catatan,
+          (row.work_minutes / 60).toFixed(2).replace(".", ","),
+          (row.overtime_minutes / 60).toFixed(2).replace(".", ","), row.avg_check_in || "—"]
           .map(csvCell).join(","));
         audit("owner", "export.csv", r.label);
         res.writeHead(200, { "Content-Type": "text/csv; charset=utf-8",
@@ -749,7 +847,7 @@ export function createApp(overrides = {}) {
           employees: allEmps().map(ownerEmp), // tanpa pin_hash, selamanya
           attendance: db.prepare(`SELECT a.*, e.name AS employee_name FROM attendance a
             JOIN employees e ON e.id=a.employee_id WHERE a.client_id=? ORDER BY a.date, e.name`)
-            .all(clientId).map((r) => ({ ...publicRecord(r), employee_name: r.employee_name })),
+            .all(clientId).map((r) => ({ ...ownerRecord(r), employee_name: r.employee_name })),
           events: db.prepare(`SELECT event_id,type,created_at,delivered_at,attempts,last_error
             FROM events_outbox ORDER BY created_at`).all() });
       }
@@ -814,6 +912,14 @@ export function createApp(overrides = {}) {
     }
     try {
       const url = new URL(req.url, "http://localhost");
+      if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method) && url.pathname.startsWith("/api/")) {
+        const o = req.headers.origin;
+        if (o && !cfg.allowedOrigins.includes(o)) {
+          let host = "";
+          try { host = new URL(o).host; } catch { throw new HttpError(403, "origin", "Origin tidak valid."); }
+          if (host !== req.headers.host) throw new HttpError(403, "origin", "Origin tidak diizinkan.");
+        }
+      }
       if (url.pathname === "/health" || url.pathname.startsWith("/api/"))
         await handleApi(req, res, url);
       else if (req.method === "GET" || req.method === "HEAD") serveStatic(req, res, url);

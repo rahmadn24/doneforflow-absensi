@@ -10,6 +10,7 @@
   var pendingView = "owner";
   var shiftFilter = "semua";
   var period = "7";
+  var range = null; // {from,to} rentang tanggal kustom rekap
   var modalEmp = null, pinBuffer = "", pinToken = null, modalToday = null;
   var reportData = null;
 
@@ -181,7 +182,7 @@
       '<div class="stat"><b>' + st.hadir + "/" + st.total + '</b><span>sudah hadir</span></div>' +
       '<div class="stat"><b>' + st.terlambat + '</b><span>terlambat</span></div>' +
       '<div class="stat"><b>' + st.belum + '</b><span>belum check-in</span></div>' +
-      '<div class="stat"><b>' + st.izin_sakit + '</b><span>izin / sakit</span></div>';
+      '<div class="stat"><b>' + st.izin_sakit + '</b><span>izin / sakit / cuti</span></div>';
     var emps = boot.employees.filter(function (e) {
       return shiftFilter === "semua" || e.shift === shiftFilter;
     });
@@ -273,7 +274,8 @@
     if (!s.record) {
       html += '<button class="action-btn in" data-action="in">Check-in sekarang <small>' + now + "</small></button>" +
         '<button class="action-btn leave" data-action="izin">Izin hari ini <small>kabari owner</small></button>' +
-        '<button class="action-btn sick" data-action="sakit">Sakit hari ini <small>semoga lekas sembuh</small></button>';
+        '<button class="action-btn sick" data-action="sakit">Sakit hari ini <small>semoga lekas sembuh</small></button>' +
+        '<button class="action-btn cuti" data-action="cuti">Cuti hari ini <small>sudah disetujui owner</small></button>';
     } else if (s.record.status === "hadir" && !s.record.check_out) {
       html += '<button class="action-btn out" data-action="out">Check-out / pulang <small>' + now + "</small></button>" +
         '<p class="sub" style="margin:0">Sudah check-in pukul ' + s.record.check_in +
@@ -287,11 +289,23 @@
       b.addEventListener("click", function () { doAction(b.dataset.action); });
     });
   }
+  function getGeo() {
+    return new Promise(function (resolve) {
+      if (!navigator.geolocation) return resolve(null);
+      navigator.geolocation.getCurrentPosition(
+        function (pos) { resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }); },
+        function () { resolve(null); },
+        { timeout: 4000, maximumAge: 60000 });
+    });
+  }
   async function doAction(action) {
     try {
+      var geo = null, geoWanted = (action === "in" || action === "out") && $("#geoToggle").checked;
+      if (geoWanted) geo = await getGeo();
       var out = await api("/api/attendance/action", { method: "POST", token: pinToken,
-        body: { action: action, note: $("#actionNote").value.trim() } });
-      toast(esc(out.message));
+        body: { action: action, note: $("#actionNote").value.trim(), geo: geo } });
+      toast(esc(out.message) + (geo ? " 📍 Lokasi terlampir." :
+        geoWanted ? " (Lokasi tidak terlampir — izin lokasi mati/ditolak.)" : ""));
       closeModal();
       await loadBootstrap();
       renderCurrent();
@@ -358,11 +372,14 @@
           e.shift_label + " mulai " + e.shift_start + "</small></span>" + wa + "</li>";
       }).join("") : '<li class="empty">Semua karyawan aktif sudah tercatat hari ini. 🎉</li>';
       $("#activityList").innerHTML = d.activity.map(function (r) {
-        var what = r.status !== "hadir" ? (r.status === "sakit" ? "Sakit" : "Izin") :
+        var what = r.status !== "hadir" ? ({ sakit: "Sakit", cuti: "Cuti", izin: "Izin" }[r.status] || r.status) :
           r.check_out ? "Pulang " + r.check_out + " (masuk " + r.check_in + ")" :
           "Check-in " + r.check_in + (r.late_min > boot.tolerance_min ? " · terlambat " + r.late_min + " mnt" : "");
+        var loc = r.in_location || r.out_location;
+        var locLink = loc ? ' <a target="_blank" rel="noopener" href="https://www.google.com/maps?q=' +
+          loc.lat + "," + loc.lng + '">📍 lokasi</a>' : "";
         return '<li><span class="avatar sm" style="--h:' + r.hue + '">' + initials(r.name) + "</span>" +
-          '<span class="grow"><b>' + esc(r.name) + "</b><small>" + esc(what) + "</small></span>" +
+          '<span class="grow"><b>' + esc(r.name) + "</b><small>" + esc(what) + locLink + "</small></span>" +
           '<span class="sub">' + (r.date === boot.today ? "Hari ini" : fmtDay(r.date)) + "</span></li>";
       }).join("") || '<li class="empty">Belum ada aktivitas absensi.</li>';
     } catch (e) { ownerError(e); }
@@ -371,25 +388,30 @@
   /* ---------- rekap ---------- */
   $$("[data-period]").forEach(function (b) {
     b.addEventListener("click", function () {
-      period = b.dataset.period;
+      period = b.dataset.period; range = null;
       $$("[data-period]").forEach(function (x) { x.classList.toggle("on", x === b); });
       renderRekap();
     });
   });
+  function rekapQuery() {
+    return range ? "from=" + range.from + "&to=" + range.to
+      : "period=" + encodeURIComponent(period);
+  }
   async function renderRekap() {
     try {
-      var r = await api("/api/owner/rekap?period=" + encodeURIComponent(period));
+      var r = await api("/api/owner/rekap?" + rekapQuery());
       $("#rekapTable tbody").innerHTML = r.rows.map(function (row) {
         return "<tr><td><b>" + esc(row.employee.name) + "</b><br><small class=\"sub\">" +
           esc(row.employee.role) + "</small></td>" +
           "<td>" + boot.shifts[row.employee.shift].label + "</td>" +
-          '<td class="num">' + row.hadir + "</td><td>" + row.terlambat + "×</td><td>" +
-          row.izin_sakit + "</td>" +
-          '<td class="num">' + fmtHours(row.work_minutes) + "</td><td>" +
+          '<td class="num">' + row.hadir + "</td><td>" + row.terlambat + "× (" + row.late_minutes + " mnt)</td><td>" +
+          row.izin + "</td><td>" + row.sakit + "</td><td>" + row.cuti + "</td><td>" + row.tanpa_catatan + "</td>" +
+          '<td class="num">' + fmtHours(row.work_minutes) + "</td><td>" + fmtHours(row.overtime_minutes) + "</td><td>" +
           (row.avg_check_in || "—") + "</td></tr>";
       }).join("");
       $("#rekapNote").textContent = "Periode " + r.label + " (" + r.from + " s.d. " + r.to +
-        ", " + r.days + " hari kalender). Jam kerja dihitung server dari check-in sampai check-out.";
+        ", " + r.days + " hari kalender). Lembur = jam kerja di atas durasi shift (belum potong istirahat). " +
+        "Tanpa catatan termasuk hari libur/tutup outlet.";
       $("#todayList").innerHTML = r.today_detail.map(function (row) {
         var e = row.employee, s = row;
         var detail = s.record && s.record.check_in
@@ -398,15 +420,77 @@
             : " · masih bekerja")
           : s.record && s.record.note ? esc(s.record.note)
           : "Shift " + boot.shifts[e.shift].label + " " + boot.shifts[e.shift].start;
+        var loc = s.record && (s.record.in_location || s.record.out_location);
+        if (loc) detail += ' · <a target="_blank" rel="noopener" href="https://www.google.com/maps?q=' +
+          loc.lat + "," + loc.lng + '">📍 lokasi</a>';
         return '<li><span class="avatar sm" style="--h:' + e.hue + '">' + initials(e.name) + "</span>" +
           '<span class="grow"><b>' + esc(e.name) + "</b><small>" + detail + "</small></span>" +
           '<span class="pill ' + s.key + '">' + esc(s.label) + "</span></li>";
       }).join("");
+      $("#correctEmp").innerHTML = boot.employees.map(function (e) {
+        return '<option value="' + e.id + '">' + esc(e.name) + " (" + esc(e.role) + ")</option>";
+      }).join("");
+      var cf = $("#correctForm");
+      if (!cf.date.value) cf.date.value = boot.today;
+      renderAudit();
     } catch (e) { ownerError(e); }
   }
   $("#exportCsv").addEventListener("click", function () {
-    window.location.href = "/api/owner/export.csv?period=" + encodeURIComponent(period);
+    window.location.href = "/api/owner/export.csv?" + rekapQuery();
     toast("CSV rekap diunduh dari server — siap dibuka di Excel/Google Sheets.");
+  });
+
+  $("#rangeForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var f = ev.target;
+    if (!f.from.value || !f.to.value || f.from.value > f.to.value) {
+      toast("Rentang tanggal tidak valid — tanggal awal harus sebelum/sama dengan tanggal akhir.");
+      return;
+    }
+    range = { from: f.from.value, to: f.to.value };
+    $$("[data-period]").forEach(function (x) { x.classList.remove("on"); });
+    renderRekap();
+  });
+
+  /* koreksi absensi beralasan + riwayat audit */
+  async function renderAudit() {
+    try {
+      var d = await api("/api/owner/audit?limit=30");
+      $("#auditList").innerHTML = d.audit.length ? d.audit.map(function (a) {
+        var when = new Date(a.at).toLocaleString("id-ID", { timeZone: boot.timezone,
+          day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+        var label = { "attendance.correct": "Koreksi absensi", "owner.login": "Login owner",
+          "owner.login.failed": "Login owner gagal", "attendance.in": "Check-in",
+          "attendance.out": "Check-out", "attendance.izin": "Izin", "attendance.sakit": "Sakit",
+          "attendance.cuti": "Cuti", "attendance.pin.failed": "PIN salah",
+          "employee.create": "Karyawan ditambah", "employee.update": "Karyawan diubah",
+          "employee.pin_reset": "PIN direset", "employee.activate": "Karyawan diaktifkan",
+          "employee.deactivate": "Karyawan dinonaktifkan", "settings.update": "Pengaturan shift diubah",
+          "export.csv": "Ekspor CSV", "export.json": "Ekspor data",
+          "event.attendance.daily.created": "Event laporan harian", "demo.reset": "Reset demo"
+        }[a.action] || a.action;
+        return '<li><span class="grow"><b>' + esc(label) + '</b><small>' +
+          esc(a.actor) + " · " + when + (a.detail ? " · " + esc(a.detail) : "") + "</small></span></li>";
+      }).join("") : '<li class="empty">Belum ada aktivitas tercatat.</li>';
+    } catch (e) { /* audit gagal dimuat tidak menghalangi rekap */ }
+  }
+  $("#correctForm").addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    var f = ev.target, err = $("#correctError");
+    err.classList.add("hidden");
+    try {
+      var out = await api("/api/owner/attendance/correct", { method: "POST", body: {
+        employee_id: f.employee_id.value, date: f.date.value, status: f.status.value,
+        check_in: f.check_in.value || null, check_out: f.check_out.value || null,
+        note: f.note.value.trim(),
+      } });
+      toast("Koreksi tersimpan & tercatat di audit.");
+      f.note.value = "";
+      await loadBootstrap(); renderRekap(); renderAudit();
+    } catch (e) {
+      err.textContent = e.message;
+      err.classList.remove("hidden");
+    }
   });
 
   /* ---------- laporan ---------- */
@@ -445,6 +529,14 @@
         var sh = boot.shifts[k];
         return '<option value="' + k + '">' + sh.label + " (" + sh.start + "–" + sh.end + ")</option>";
       }).join("");
+      $("#shiftFields").innerHTML = Object.keys(boot.shifts).map(function (k) {
+        var sh = boot.shifts[k];
+        return '<div class="shift-row" data-shift-key="' + k + '">' +
+          '<label>Nama shift<input name="label" value="' + esc(sh.label) + '"></label>' +
+          '<label>Mulai<input name="start" type="time" value="' + sh.start + '"></label>' +
+          '<label>Selesai<input name="end" type="time" value="' + sh.end + '"></label></div>';
+      }).join("");
+      $("#shiftForm").toleranceMin.value = boot.tolerance_min;
       var active = d.employees.filter(function (e) { return e.active; }).length;
       $("#teamCount").textContent = "(" + active + " aktif dari " + d.employees.length + ")";
       $("#teamList").innerHTML = d.employees.map(function (e) {
@@ -490,6 +582,28 @@
       } });
       f.reset();
       toast("<b>" + esc(out.employee.name) + "</b> ditambahkan ke tim — langsung bisa check-in pakai PIN-nya.");
+      await loadBootstrap(); renderTim();
+    } catch (e) {
+      err.textContent = e.message;
+      err.classList.remove("hidden");
+    }
+  });
+  $("#shiftForm").addEventListener("submit", async function (ev) {
+    ev.preventDefault();
+    var f = ev.target, err = $("#shiftError");
+    err.classList.add("hidden");
+    var shifts = {};
+    $$("#shiftFields [data-shift-key]").forEach(function (row) {
+      shifts[row.dataset.shiftKey] = {
+        label: row.querySelector('[name="label"]').value.trim(),
+        start: row.querySelector('[name="start"]').value,
+        end: row.querySelector('[name="end"]').value,
+      };
+    });
+    try {
+      await api("/api/owner/settings", { method: "PUT", body: {
+        toleranceMin: +f.toleranceMin.value, shifts: shifts } });
+      toast("Jam shift & toleransi tersimpan — berlaku untuk check-in berikutnya.");
       await loadBootstrap(); renderTim();
     } catch (e) {
       err.textContent = e.message;
