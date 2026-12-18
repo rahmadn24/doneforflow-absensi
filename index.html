@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Absensi &amp; Laporan Tim — Template DoneForFlow (Demo Kopi Senja)</title>
+<meta name="description" content="Template absensi karyawan DoneForFlow: check-in/out pakai PIN, rekap kehadiran + ekspor CSV, laporan harian otomatis ke WhatsApp owner. Setup Rp499rb + Rp199rb/bln. Demo tim contoh bisa dicoba.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230F766E'/%3E%3Cpath d='M18 34l10 10 18-22' stroke='white' stroke-width='7' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='48' cy='48' r='6' fill='%23E8A33D'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+<div class="demo-banner">DEMO TEMPLATE — nama bisnis, karyawan, dan nomor WhatsApp adalah contoh. Coba check-in-nya (PIN demo <b>1234</b>), data tersimpan di browser kamu saja.</div>
+
+<div class="shell">
+  <!-- ===== Sidebar (desktop) ===== -->
+  <aside class="side">
+    <a class="brand" href="#" data-nav="absen">
+      <span class="mark">✓</span>
+      <span><strong id="brandName">—</strong><small id="brandKind">—</small></span>
+    </a>
+    <nav class="sidenav" aria-label="Navigasi utama">
+      <button data-view="absen" class="on"><span class="ic">◉</span>Absen Karyawan</button>
+      <button data-view="owner"><span class="ic">▦</span>Dashboard Owner</button>
+      <button data-view="rekap"><span class="ic">☰</span>Rekap Kehadiran</button>
+      <button data-view="laporan"><span class="ic">✉</span>Laporan Harian</button>
+      <button data-view="tim"><span class="ic">⚑</span>Kelola Tim</button>
+      <button data-view="paket"><span class="ic">★</span>Paket &amp; Harga</button>
+    </nav>
+    <div class="side-card">
+      <p class="side-card-title">Paket DoneForFlow</p>
+      <p class="side-price">Rp499rb <small>setup</small></p>
+      <p class="side-sub">+ Rp199rb/bln · hosting, pemeliharaan &amp; laporan termasuk</p>
+      <button class="btn amber wide" data-nav="paket">Lihat isi paket</button>
+    </div>
+    <p class="side-foot">Absensi &amp; Laporan Tim<br>oleh <b>DoneForFlow</b></p>
+  </aside>
+
+  <main class="main">
+    <!-- ===== ABSEN ===== -->
+    <section id="view-absen" class="view">
+      <div class="hero">
+        <div class="hero-copy">
+          <span class="chip" id="outletChip">—</span>
+          <h1 id="greeting">Halo, tim!</h1>
+          <p>Tap nama kamu, masukkan PIN, selesai. Owner langsung tahu siapa yang sudah masuk — tanpa nanya-nanya di grup.</p>
+          <div class="hero-stats" id="heroStats"></div>
+        </div>
+        <div class="clock-card" aria-label="Jam sekarang">
+          <p class="clock-date" id="clockDate">—</p>
+          <p class="clock-time" id="clockTime">--:--:--</p>
+          <p class="clock-note" id="clockNote">Waktu Indonesia Barat</p>
+          <div class="clock-bar"><span id="clockBarFill"></span></div>
+          <p class="clock-shift" id="clockShift">—</p>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <h2>Siapa yang absen?</h2>
+        <div class="filter-row" role="group" aria-label="Filter shift">
+          <button class="fchip on" data-shift-filter="semua">Semua shift</button>
+          <button class="fchip" data-shift-filter="pagi">Pagi</button>
+          <button class="fchip" data-shift-filter="siang">Siang</button>
+          <button class="fchip" data-shift-filter="full">Full</button>
+        </div>
+      </div>
+      <div id="empGrid" class="emp-grid"></div>
+      <p class="hint">Belum check-in tapi berhalangan? Tap nama kamu lalu pilih <b>Izin / Sakit</b> — owner langsung dapat kabarnya di laporan.</p>
+    </section>
+
+    <!-- ===== OWNER ===== -->
+    <section id="view-owner" class="view hidden">
+      <div class="page-head">
+        <span class="chip">Untuk owner</span>
+        <h1>Dashboard Owner</h1>
+        <p id="ownerSub">Ringkasan kehadiran tim hari ini, tanpa perlu buka grup chat.</p>
+      </div>
+      <div class="kpi-grid" id="kpiGrid"></div>
+      <div class="two-col">
+        <div class="card">
+          <h3>Kehadiran 7 hari terakhir</h3>
+          <p class="sub">Persentase karyawan aktif yang hadir per hari.</p>
+          <div class="bars" id="weekBars"></div>
+        </div>
+        <div class="card">
+          <h3>Belum check-in hari ini</h3>
+          <p class="sub">Kirim pengingat WhatsApp satu klik.</p>
+          <ul class="list" id="missingList"></ul>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Aktivitas absensi terakhir</h3>
+        <ul class="list" id="activityList"></ul>
+      </div>
+    </section>
+
+    <!-- ===== REKAP ===== -->
+    <section id="view-rekap" class="view hidden">
+      <div class="page-head">
+        <span class="chip">Rekap</span>
+        <h1>Rekap Kehadiran</h1>
+        <p>Hitungan hadir, terlambat, izin, dan total jam kerja per karyawan. Siap ekspor buat hitung gaji.</p>
+      </div>
+      <div class="toolbar">
+        <div class="filter-row" role="group" aria-label="Periode rekap">
+          <button class="fchip" data-period="today">Hari ini</button>
+          <button class="fchip on" data-period="7">7 hari</button>
+          <button class="fchip" data-period="30">30 hari</button>
+          <button class="fchip" data-period="month">Bulan ini</button>
+        </div>
+        <button class="btn primary" id="exportCsv">⬇ Ekspor CSV</button>
+      </div>
+      <div class="card table-card">
+        <div class="table-wrap">
+          <table class="table" id="rekapTable">
+            <thead><tr>
+              <th>Karyawan</th><th>Shift</th><th>Hadir</th><th>Terlambat</th>
+              <th>Izin/Sakit</th><th>Total jam</th><th>Rata-rata masuk</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="sub" id="rekapNote"></p>
+      </div>
+      <div class="card">
+        <h3>Detail hari ini</h3>
+        <ul class="list" id="todayList"></ul>
+      </div>
+    </section>
+
+    <!-- ===== LAPORAN ===== -->
+    <section id="view-laporan" class="view hidden">
+      <div class="page-head">
+        <span class="chip">Laporan harian</span>
+        <h1>Laporan Buat Owner</h1>
+        <p>Setiap hari owner terima ringkasan rapi di WhatsApp: siapa hadir, siapa terlambat, siapa belum masuk. Di demo ini kirim manual satu klik; di pemasangan klien terjadwal otomatis tiap pagi &amp; malam.</p>
+      </div>
+      <div class="two-col">
+        <div class="wa-phone" aria-label="Pratinjau pesan WhatsApp">
+          <div class="wa-head"><span class="avatar sm" style="--h:174">✓</span>
+            <span><b>Absensi <span id="waBrand">—</span></b><small>online</small></span></div>
+          <div class="wa-body"><div class="wa-bubble" id="reportPreview"></div></div>
+        </div>
+        <div class="card">
+          <h3>Kirim laporan sekarang</h3>
+          <p class="sub" id="reportMeta">—</p>
+          <div class="btn-row">
+            <a class="btn primary" id="sendWa" target="_blank" rel="noopener">Kirim via WhatsApp</a>
+            <button class="btn ghost" id="copyReport">Salin teks</button>
+          </div>
+          <ul class="check-list">
+            <li><b>Otomatis terjadwal</b> — laporan pagi (siapa belum masuk) &amp; malam (rekap hari ini) di pemasangan klien.</li>
+            <li><b>Tanpa aplikasi baru</b> — owner cukup baca WhatsApp, karyawan cukup buka link absensi.</li>
+            <li><b>Data sama dengan rekap</b> — angka laporan selalu cocok dengan tabel rekap &amp; CSV.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== TIM ===== -->
+    <section id="view-tim" class="view hidden">
+      <div class="page-head">
+        <span class="chip">Pengaturan</span>
+        <h1>Kelola Tim</h1>
+        <p>Tambah karyawan baru, ganti shift, atau nonaktifkan yang sudah resign. Di pemasangan klien, halaman ini terkunci PIN owner.</p>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <h3>Tambah karyawan</h3>
+          <form id="addEmpForm" novalidate>
+            <label>Nama lengkap<input name="name" required placeholder="cth. Andi Saputra" autocomplete="off"></label>
+            <label>Jabatan<input name="role" required placeholder="cth. Barista" autocomplete="off"></label>
+            <div class="form-2">
+              <label>Shift
+                <select name="shift" id="shiftSelect"></select>
+              </label>
+              <label>PIN (4 digit)<input name="pin" required inputmode="numeric" maxlength="4" placeholder="1234"></label>
+            </div>
+            <label>No. WhatsApp (62…)<input name="phone" inputmode="tel" placeholder="62812…" autocomplete="off"></label>
+            <p class="form-error hidden" id="addEmpError" role="alert"></p>
+            <button class="btn primary wide" type="submit">Tambah ke tim</button>
+          </form>
+        </div>
+        <div class="card">
+          <h3>Anggota tim <span class="count" id="teamCount"></span></h3>
+          <ul class="list" id="teamList"></ul>
+          <button class="btn ghost wide" id="resetDemo">↺ Atur ulang data demo</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== PAKET ===== -->
+    <section id="view-paket" class="view hidden">
+      <div class="page-head">
+        <span class="chip">DoneForFlow</span>
+        <h1>Absensi &amp; Laporan Tim</h1>
+        <p>Buat bisnis dengan tim 3–30 orang yang absensinya masih pakai buku tulis atau grup chat. Kami pasang, kamu tinggal pakai.</p>
+      </div>
+      <div class="price-grid">
+        <div class="price-card featured">
+          <p class="price-tag">Paket lengkap</p>
+          <p class="price"><small>Rp</small>499rb <span>setup sekali</span></p>
+          <p class="price-month">+ <b>Rp199rb/bulan</b> — hosting, pemeliharaan, laporan &amp; dukungan</p>
+          <ul class="check-list">
+            <li>Check-in/out karyawan pakai PIN pribadi, status tepat waktu/terlambat otomatis</li>
+            <li>Izin &amp; sakit tercatat, langsung masuk laporan owner</li>
+            <li>Dashboard owner: siapa hadir, siapa belum masuk, grafik 7 hari</li>
+            <li>Rekap per periode + ekspor CSV buat hitung gaji</li>
+            <li>Laporan harian otomatis ke WhatsApp owner (pagi &amp; malam)</li>
+            <li>Kelola tim &amp; shift (pagi/siang/full, jam bisa disesuaikan)</li>
+            <li>Dipasang dengan nama, logo &amp; data tim bisnis kamu</li>
+          </ul>
+          <a class="btn amber wide" id="ctaWa" target="_blank" rel="noopener">Minta dipasang via WhatsApp</a>
+          <p class="price-note">Demo di halaman ini memakai tim contoh. Data asli tim kamu kami masukkan saat pemasangan.</p>
+        </div>
+        <div class="card">
+          <h3>Cara kerjanya</h3>
+          <ol class="steps-list">
+            <li><b>Karyawan absen</b><span>Buka link di HP, tap nama, masukkan PIN. Kurang dari 10 detik.</span></li>
+            <li><b>Owner dapat laporan</b><span>Ringkasan kehadiran masuk WhatsApp tiap pagi &amp; malam, tanpa membuka aplikasi.</span></li>
+            <li><b>Akhir bulan tinggal rekap</b><span>Ekspor CSV: hadir, terlambat, izin, total jam — bahan hitung gaji sudah rapi.</span></li>
+          </ol>
+          <h3>Di luar paket (quote terpisah)</h3>
+          <ul class="check-list muted">
+            <li>Absensi selfie + GPS / geofencing outlet</li>
+            <li>Hitung gaji &amp; slip gaji otomatis</li>
+            <li>Multi-outlet dengan laporan terpisah per cabang</li>
+            <li>Integrasi mesin fingerprint yang sudah ada</li>
+          </ul>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Sering ditanyakan</h3>
+        <details><summary>Karyawan perlu install aplikasi?</summary><p>Tidak. Cukup buka link absensi di browser HP. Link bisa disimpan di layar utama seperti aplikasi.</p></details>
+        <details><summary>Bisa titip absen?</summary><p>Setiap karyawan punya PIN pribadi dan jam absen tercatat persis. Kalau butuh bukti lebih kuat (selfie/GPS), itu add-on quote terpisah.</p></details>
+        <details><summary>Kalau karyawan resign atau ada yang baru?</summary><p>Owner bisa tambah/nonaktifkan karyawan sendiri dari halaman Kelola Tim, atau minta kami bantu — termasuk di biaya bulanan.</p></details>
+        <details><summary>Biaya bulanan Rp199rb buat apa?</summary><p>Hosting &amp; SSL, pengiriman laporan harian, pemeliharaan, cadangan data, dan dukungan kalau ada kendala.</p></details>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ===== Bottom nav (mobile) ===== -->
+<nav class="bottomnav" aria-label="Navigasi seluler">
+  <button data-view="absen" class="on"><span>◉</span>Absen</button>
+  <button data-view="owner"><span>▦</span>Owner</button>
+  <button data-view="rekap"><span>☰</span>Rekap</button>
+  <button data-view="laporan"><span>✉</span>Laporan</button>
+  <button data-view="tim"><span>⚑</span>Tim</button>
+  <button data-view="paket"><span>★</span>Paket</button>
+</nav>
+
+<!-- ===== Modal PIN / aksi absensi ===== -->
+<div class="modal-backdrop hidden" id="modalBackdrop">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalName">
+    <button class="modal-x" id="modalClose" aria-label="Tutup">✕</button>
+    <div class="modal-head">
+      <span class="avatar lg" id="modalAvatar">—</span>
+      <div><h2 id="modalName">—</h2><p id="modalMeta">—</p></div>
+    </div>
+    <p class="modal-status" id="modalStatus"></p>
+
+    <div id="pinBlock">
+      <p class="pin-label">Masukkan PIN kamu <span class="pin-hint">(demo: 1234)</span></p>
+      <div class="pin-dots" id="pinDots"><span></span><span></span><span></span><span></span></div>
+      <div class="pin-pad" id="pinPad">
+        <button data-digit="1">1</button><button data-digit="2">2</button><button data-digit="3">3</button>
+        <button data-digit="4">4</button><button data-digit="5">5</button><button data-digit="6">6</button>
+        <button data-digit="7">7</button><button data-digit="8">8</button><button data-digit="9">9</button>
+        <button data-digit="clear" class="pin-util">Hapus</button><button data-digit="0">0</button>
+        <button data-digit="back" class="pin-util">⌫</button>
+      </div>
+      <p class="form-error hidden" id="pinError" role="alert">PIN salah. Coba lagi ya.</p>
+    </div>
+
+    <div id="actionBlock" class="hidden">
+      <label class="note-label">Catatan (opsional)
+        <input id="actionNote" placeholder="cth. macet di Dago / pulang lebih awal" autocomplete="off">
+      </label>
+      <div class="action-grid" id="actionGrid"></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast" role="status"></div>
+
+<script src="assets/config.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
